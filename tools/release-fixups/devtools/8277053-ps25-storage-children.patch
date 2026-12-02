@@ -1,0 +1,15 @@
+The Cross-origin storage tree element joins the other Storage children, which the newer devtools-frontend attaches in one place.
+
+diff --git a/front_end/panels/application/ApplicationPanelSidebar.ts b/front_end/panels/application/ApplicationPanelSidebar.ts
+index b41cda9d8c..7fecb956e1 100644
+--- a/front_end/panels/application/ApplicationPanelSidebar.ts
++++ b/front_end/panels/application/ApplicationPanelSidebar.ts
+@@ -514,7 +514,7 @@ export class ApplicationPanelSidebar extends UI.Widget.VBox implements SDK.Targe
+     this.#storageChildren.push(this.cacheStorageListTreeElement);
+ 
+     this.crossOriginStorageTreeElement = new CrossOriginStorageTreeElement(panel);
+-    storageTreeElement.appendChild(this.crossOriginStorageTreeElement);
++    this.#storageChildren.push(this.crossOriginStorageTreeElement);
+ 
+     this.storageBucketsTreeElement = new StorageBucketsTreeParentElement(panel);
+     this.#storageChildren.push(this.storageBucketsTreeElement);

@@ -1,0 +1,85 @@
+The settings page takes the `md-select` styles from their Lit version, since Settings dropped the Polymer one. Its switches over the sort method assert that every case is handled, as the newer lint requires.
+
+diff --git a/chrome/browser/resources/settings/site_settings/cross_origin_storage.html b/chrome/browser/resources/settings/site_settings/cross_origin_storage.html
+index 7eb880994f13a..1ee26ad9aade0 100644
+--- a/chrome/browser/resources/settings/site_settings/cross_origin_storage.html
++++ b/chrome/browser/resources/settings/site_settings/cross_origin_storage.html
+@@ -1,4 +1,4 @@
+-<style include="settings-shared md-select">
++<style include="settings-shared">
+   #sort {
+     align-items: center;
+     display: flex;
+diff --git a/chrome/browser/resources/settings/site_settings/cross_origin_storage.ts b/chrome/browser/resources/settings/site_settings/cross_origin_storage.ts
+index 5220ee810bfef..55cb12ecb760f 100644
+--- a/chrome/browser/resources/settings/site_settings/cross_origin_storage.ts
++++ b/chrome/browser/resources/settings/site_settings/cross_origin_storage.ts
+@@ -15,14 +15,16 @@
+  */
+ import 'chrome://resources/cr_elements/cr_icon_button/cr_icon_button.js';
+ import 'chrome://resources/cr_elements/cr_shared_style.css.js';
+-import './md_select.css.js';
+ import '../settings_shared.css.js';
+ import '../settings_page/settings_subpage.js';
+ import '../site_favicon.js';
+ 
++import {getCss as getMdSelectLitCss} from 'chrome://resources/cr_elements/md_select_lit.css.js';
++import {assertNotReachedCase} from 'chrome://resources/js/assert.js';
+ import {sendWithPromise} from 'chrome://resources/js/cr.js';
+ import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
+ import {PluralStringProxyImpl} from 'chrome://resources/js/plural_string_proxy.js';
++import type {CSSResultGroup} from 'chrome://resources/lit/v3_0/lit.rollup.js';
+ import type {DomRepeatEvent} from 'chrome://resources/polymer/v3_0/polymer/polymer_bundled.min.js';
+ import {PolymerElement} from 'chrome://resources/polymer/v3_0/polymer/polymer_bundled.min.js';
+ 
+@@ -67,6 +69,17 @@ enum SortMethod {
+ const SettingsCrossOriginStorageElementBase =
+     RouteObserverMixin(WebUiListenerMixin(PolymerElement));
+ 
++/** The rules of a Lit style, for a Polymer template. */
++function cssText(group: CSSResultGroup): string {
++  if (Array.isArray(group)) {
++    return group.map(cssText).join('\n');
++  }
++  if (group instanceof CSSStyleSheet) {
++    return Array.from(group.cssRules, rule => rule.cssText).join('\n');
++  }
++  return group.cssText;
++}
++
+ export class SettingsCrossOriginStorageElement extends
+     SettingsCrossOriginStorageElementBase {
+   static get is() {
+@@ -74,7 +87,13 @@ export class SettingsCrossOriginStorageElement extends
+   }
+ 
+   static get template() {
+-    return getTemplate();
++    // Settings dropped the Polymer md-select style module when it moved to
++    // Lit, so the sort menu takes the class from the Lit styles.
++    const template = getTemplate();
++    const style = document.createElement('style');
++    style.textContent = cssText(getMdSelectLitCss());
++    template.content.prepend(style);
++    return template;
+   }
+ 
+   static get properties() {
+@@ -156,7 +175,7 @@ export class SettingsCrossOriginStorageElement extends
+         return loadTimeData.getString(
+             'siteSettingsCrossOriginStorageSortMimeTypeDesc');
+       default:
+-        return '';
++        assertNotReachedCase(method);
+     }
+   }
+ 
+@@ -193,7 +212,7 @@ export class SettingsCrossOriginStorageElement extends
+         return entries.sort(
+             (a, b) => a.mimeType.localeCompare(b.mimeType) || b.size - a.size);
+       default:
+-        return entries;
++        assertNotReachedCase(this.sortMethod_);
+     }
+   }
+ 

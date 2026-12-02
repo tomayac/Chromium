@@ -38,7 +38,7 @@ GRACE = datetime.timedelta(hours=12)
 RECENT = datetime.timedelta(days=3)
 ISSUE_PREFIX = 'macOS release '
 TITLE = 'macOS release due {date}'
-COMMAND = '/Volumes/SanDisk/chromium/release-tools/auto_release_macos.sh'
+COMMAND = '~/Documents/Chromium/tools/auto_release_macos.sh'
 
 
 def gh(*args):

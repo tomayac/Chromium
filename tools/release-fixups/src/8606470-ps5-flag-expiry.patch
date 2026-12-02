@@ -1,0 +1,15 @@
+The `about://flags` entry now expires at milestone 166. Chromium 161 had passed its old milestone, 160, which hid the flag.
+
+diff --git a/chrome/browser/flag-metadata.json b/chrome/browser/flag-metadata.json
+index c036a8a953e52..f916a7f59e3ae 100644
+--- a/chrome/browser/flag-metadata.json
++++ b/chrome/browser/flag-metadata.json
+@@ -2683,7 +2683,7 @@
+   {
+     "name": "cross-origin-storage",
+     "owners": [ "tomac@chromium.org" ],
+-    "expiry_milestone": 160
++    "expiry_milestone": 166
+   },
+   {
+     "name": "cross-window-tab-group-operations",
