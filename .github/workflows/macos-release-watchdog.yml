@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Thomas Steiner
+#
+# Checks that the weekly macOS release on the Mac went out, and opens an issue
+# with the command to run by hand when it didn't: the Mac may have been off.
+# The Mac's run also calls this when it fails, so that the issue comes from
+# this workflow, which GitHub emails the owner about.
+
+name: macOS release watchdog
+
+on:
+  schedule:
+    # Daily, so that a release made late closes the issue soon. The first
+    # check after the Mac's Wednesday run is on Thursday.
+    - cron: '0 7 * * *'
+  workflow_dispatch:
+    inputs:
+      test:
+        description: Open a test reminder, to check that it gets noticed
+        type: boolean
+        default: false
+      title:
+        description: The title of a failure issue (from the Mac's run)
+        type: string
+        default: ''
+      body:
+        description: The body of a failure issue (from the Mac's run)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the last release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TEST: ${{ inputs.test && '--test' || '' }}
+          TITLE: ${{ inputs.title }}
+          BODY: ${{ inputs.body }}
+        run: python3 tools/macos_release_watchdog.py $TEST --title "$TITLE" --body "$BODY"
