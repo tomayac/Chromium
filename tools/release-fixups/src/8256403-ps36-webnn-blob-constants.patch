@@ -14,7 +14,7 @@ index db197833f555b..8f9f91ee19337 100644
    "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_ml_context_lost_info.h",
    "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_ml_context_options.cc",
 diff --git a/third_party/blink/renderer/modules/ml/webnn/ml_graph_builder.cc b/third_party/blink/renderer/modules/ml/webnn/ml_graph_builder.cc
-index 25a733625b121..84e6daf9dd430 100644
+index 25a733625b121..7b0b6dc984ce8 100644
 --- a/third_party/blink/renderer/modules/ml/webnn/ml_graph_builder.cc
 +++ b/third_party/blink/renderer/modules/ml/webnn/ml_graph_builder.cc
 @@ -12,6 +12,7 @@
@@ -133,12 +133,11 @@ index 25a733625b121..84e6daf9dd430 100644
    ScriptWrappable::Trace(visitor);
  }
  
-@@ -1740,6 +1815,73 @@ MLOperand* MLGraphBuilder::constant(ScriptState* script_state,
+@@ -1740,6 +1815,72 @@ MLOperand* MLGraphBuilder::constant(ScriptState* script_state,
    return constant;
  }
  
-+MLOperand* MLGraphBuilder::constant(ScriptState* script_state,
-+                                    const MLOperandDescriptor* desc,
++MLOperand* MLGraphBuilder::constant(const MLOperandDescriptor* desc,
 +                                    Blob* blob,
 +                                    const MLConstantByteRange* range,
 +                                    ExceptionState& exception_state) {
@@ -207,7 +206,7 @@ index 25a733625b121..84e6daf9dd430 100644
  MLOperand* MLGraphBuilder::constant(ScriptState* script_state,
                                      MLTensor* tensor,
                                      ExceptionState& exception_state) {
-@@ -3441,14 +3583,59 @@ ScriptPromise<MLGraph> MLGraphBuilder::build(ScriptState* script_state,
+@@ -3441,14 +3582,59 @@ ScriptPromise<MLGraph> MLGraphBuilder::build(ScriptState* script_state,
  
    pending_resolver_ = MakeGarbageCollected<ScriptPromiseResolver<MLGraph>>(
        script_state, exception_state.GetContext());
@@ -270,7 +269,7 @@ index 25a733625b121..84e6daf9dd430 100644
  
  void MLGraphBuilder::DidCreateWebNNGraph(
 diff --git a/third_party/blink/renderer/modules/ml/webnn/ml_graph_builder.h b/third_party/blink/renderer/modules/ml/webnn/ml_graph_builder.h
-index 0d3bdbfa09e79..2a00f739bcd9d 100644
+index 0d3bdbfa09e79..81feb1bdd148f 100644
 --- a/third_party/blink/renderer/modules/ml/webnn/ml_graph_builder.h
 +++ b/third_party/blink/renderer/modules/ml/webnn/ml_graph_builder.h
 @@ -18,6 +18,7 @@
@@ -295,19 +294,18 @@ index 0d3bdbfa09e79..2a00f739bcd9d 100644
  class MLConv2dOptions;
  class MLConvTranspose2dOptions;
  class MLCumulativeSumOptions;
-@@ -103,6 +106,11 @@ class MODULES_EXPORT MLGraphBuilder final : public ScriptWrappable {
+@@ -103,6 +106,10 @@ class MODULES_EXPORT MLGraphBuilder final : public ScriptWrappable {
                        const MLOperandDescriptor* desc,
                        const V8AllowSharedBufferSource* buffer,
                        ExceptionState& exception_state);
-+  MLOperand* constant(ScriptState* script_state,
-+                      const MLOperandDescriptor* desc,
++  MLOperand* constant(const MLOperandDescriptor* desc,
 +                      Blob* blob,
 +                      const MLConstantByteRange* range,
 +                      ExceptionState& exception_state);
    MLOperand* constant(ScriptState* script_state,
                        MLTensor* tensor,
                        ExceptionState& exception_state);
-@@ -532,6 +540,22 @@ class MODULES_EXPORT MLGraphBuilder final : public ScriptWrappable {
+@@ -532,6 +539,22 @@ class MODULES_EXPORT MLGraphBuilder final : public ScriptWrappable {
    void OnConnectionError();
  
   private:
@@ -330,7 +328,7 @@ index 0d3bdbfa09e79..2a00f739bcd9d 100644
    void DidCreateWebNNGraph(
        ScriptPromiseResolver<blink::MLGraph>* resolver,
        std::pair<MLGraph::NamedOperandDescriptors,
-@@ -566,6 +590,20 @@ class MODULES_EXPORT MLGraphBuilder final : public ScriptWrappable {
+@@ -566,6 +589,20 @@ class MODULES_EXPORT MLGraphBuilder final : public ScriptWrappable {
    // Keep the unresolved `ScriptPromiseResolver` which will be rejected when the
    // Mojo pipe is unexpectedly disconnected.
    Member<ScriptPromiseResolver<MLGraph>> pending_resolver_;
