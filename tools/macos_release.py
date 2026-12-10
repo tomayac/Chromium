@@ -74,8 +74,8 @@ BRANCH = 'cos-release'
 # A release this recent with the same CLs makes a new one pointless.
 RECENT = datetime.timedelta(days=3)
 # The suite shares one profile and one top-level site, so it needs more than
-# the default budget and limit. The exhaustion tests use those up on purpose,
-# so they run alone, with the defaults.
+# the default budget and limit. The exhaustion and lookup-budget tests use
+# those up on purpose, so they run alone, with the defaults.
 WPT_RAISED = 'CrossOriginStorage:max_cross_site_lookups/400/max_writes/400'
 STAGES = ['fetch', 'sync', 'rebase', 'build', 'package', 'test', 'notes',
           'publish']
@@ -896,20 +896,26 @@ def failures(results):
 
 def web_platform_tests(state):
   commit = wpt_checkout()
-  exhaustion = sorted(os.path.relpath(p, WPT) for p in glob.glob(
-      os.path.join(WPT, 'cross-origin-storage', '*-exhaustion*.html')))
+  # These use up a budget or a limit on purpose, which the raised values would
+  # never let them reach, so each runs alone with the defaults. The
+  # lookup-budget tests spend the alt site's budget the same way the
+  # exhaustion test does.
+  exhaustion = sorted({os.path.relpath(p, WPT) for pattern in (
+      '*-exhaustion*.html', 'lookup-budget-*.html') for p in glob.glob(
+          os.path.join(WPT, 'cross-origin-storage', pattern))})
   results = wpt_run(state['date'], WPT_RAISED, ['cross-origin-storage/'],
                     excludes=exhaustion)
   # A flaky test gets a second chance, alone.
   retried = []
-  for test in results:
-    if failures([test]):
-      again = wpt_run(f'{state["date"]}-retry-{len(retried)}', WPT_RAISED,
-                      [test['test'].lstrip('/').split('?')[0]])
-      match = [t for t in again if t['test'] == test['test']]
-      if match:
+  failing = [t for t in results if failures([t])]
+  for i, test in enumerate(failing):
+    again = wpt_run(f'{state["date"]}-retry-{i}', WPT_RAISED,
+                    [test['test'].lstrip('/').split('?')[0]])
+    match = [t for t in again if t['test'] == test['test']]
+    if match:
+      test.update(match[0])
+      if not failures(match):
         retried.append(test['test'])
-        test.update(match[0])
   for path in exhaustion:
     name = os.path.basename(path).split('.')[0]
     results += wpt_run(f'{state["date"]}-{name}', 'CrossOriginStorage', [path])

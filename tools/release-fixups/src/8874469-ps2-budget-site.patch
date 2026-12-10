@@ -1,0 +1,250 @@
+Lookups are charged to the budget site. A top-level page that script opened or navigated without user activation draws on the lookup budget of the page that started the navigation, until the user interacts with it.
+
+diff --git a/content/browser/BUILD.gn b/content/browser/BUILD.gn
+index d1249ccb61cb2..71e5a060bfad2 100644
+--- a/content/browser/BUILD.gn
++++ b/content/browser/BUILD.gn
+@@ -783,6 +783,8 @@ source_set("browser") {
+     "cookie_store/cookie_store_manager.h",
+     "cpu_performance/cpu_performance.cc",
+     "cpu_performance/cpu_performance.h",
++    "cross_origin_storage/cross_origin_storage_budget_site.cc",
++    "cross_origin_storage/cross_origin_storage_budget_site.h",
+     "cross_origin_storage/cross_origin_storage_file_handle_impl.cc",
+     "cross_origin_storage/cross_origin_storage_file_handle_impl.h",
+     "cross_origin_storage/cross_origin_storage_file_writer_impl.cc",
+diff --git a/content/browser/cross_origin_storage/cross_origin_storage_budget_site.cc b/content/browser/cross_origin_storage/cross_origin_storage_budget_site.cc
+new file mode 100644
+index 0000000000000..1e919940f3a65
+--- /dev/null
++++ b/content/browser/cross_origin_storage/cross_origin_storage_budget_site.cc
+@@ -0,0 +1,80 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "content/browser/cross_origin_storage/cross_origin_storage_budget_site.h"
++
++#include <utility>
++
++#include "content/browser/cross_origin_storage/cross_origin_storage_types.h"
++#include "content/browser/renderer_host/navigation_request.h"
++#include "content/browser/renderer_host/render_frame_host_impl.h"
++
++namespace content {
++
++DOCUMENT_USER_DATA_KEY_IMPL(CrossOriginStorageBudgetSite);
++
++CrossOriginStorageBudgetSite::CrossOriginStorageBudgetSite(
++    RenderFrameHost* rfh,
++    net::SchemefulSite site)
++    : DocumentUserData(rfh), site_(std::move(site)) {}
++
++CrossOriginStorageBudgetSite::~CrossOriginStorageBudgetSite() = default;
++
++// static
++void CrossOriginStorageBudgetSite::DidCommitNavigation(
++    RenderFrameHostImpl* frame,
++    NavigationRequest* navigation) {
++  if (!frame->IsOutermostMainFrame()) {
++    return;
++  }
++  // The user brought the page up from the browser's UI or through user
++  // activation, so it has its own site's budget.
++  if (!navigation->IsRendererInitiated() ||
++      navigation->StartedWithTransientActivation()) {
++    return;
++  }
++  const std::optional<blink::LocalFrameToken>& initiator_token =
++      navigation->GetInitiatorFrameToken();
++  if (!initiator_token) {
++    return;
++  }
++  RenderFrameHostImpl* initiator = RenderFrameHostImpl::FromFrameToken(
++      navigation->GetInitiatorProcessId(), *initiator_token);
++  // An initiator that is already gone leaves the page its own site's budget.
++  if (!initiator) {
++    return;
++  }
++  net::SchemefulSite site = ForPage(*initiator->GetOutermostMainFrame());
++  if (site == net::SchemefulSite(frame->GetLastCommittedOrigin())) {
++    return;
++  }
++  CreateForCurrentDocument(frame, std::move(site));
++}
++
++// static
++net::SchemefulSite CrossOriginStorageBudgetSite::ForCaller(
++    const CrossOriginStorageCaller& caller) {
++  RenderFrameHost* frame = RenderFrameHost::FromID(caller.activation_frame);
++  if (!frame) {
++    return caller.partition;
++  }
++  RenderFrameHost& page = *frame->GetOutermostMainFrame();
++  if (net::SchemefulSite(page.GetLastCommittedOrigin()) != caller.partition) {
++    return caller.partition;
++  }
++  return ForPage(page);
++}
++
++// static
++net::SchemefulSite CrossOriginStorageBudgetSite::ForPage(RenderFrameHost& page) {
++  net::SchemefulSite own(page.GetLastCommittedOrigin());
++  // Once the user interacts with the page, it has its own site's budget.
++  if (static_cast<RenderFrameHostImpl&>(page).HasStickyUserActivation()) {
++    return own;
++  }
++  const auto* inherited = GetForCurrentDocument(&page);
++  return inherited ? inherited->site_ : own;
++}
++
++}  // namespace content
+diff --git a/content/browser/cross_origin_storage/cross_origin_storage_budget_site.h b/content/browser/cross_origin_storage/cross_origin_storage_budget_site.h
+new file mode 100644
+index 0000000000000..1422f426bd8eb
+--- /dev/null
++++ b/content/browser/cross_origin_storage/cross_origin_storage_budget_site.h
+@@ -0,0 +1,63 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CONTENT_BROWSER_CROSS_ORIGIN_STORAGE_CROSS_ORIGIN_STORAGE_BUDGET_SITE_H_
++#define CONTENT_BROWSER_CROSS_ORIGIN_STORAGE_CROSS_ORIGIN_STORAGE_BUDGET_SITE_H_
++
++#include "content/common/content_export.h"
++#include "content/public/browser/document_user_data.h"
++#include "net/base/schemeful_site.h"
++
++namespace content {
++
++class NavigationRequest;
++class RenderFrameHost;
++class RenderFrameHostImpl;
++struct CrossOriginStorageCaller;
++
++// The site whose cross-site lookup budget a top-level document draws on, kept
++// for a document that draws on another site's budget. A top-level document
++// gets its own site's budget when the user brought it up from the browser's
++// UI or through user activation, or once the user interacts with it. Any other
++// top-level document draws on the budget of the page that navigated to it, so
++// a chain of sites that navigate the tab to each other on load shares the
++// budget of the page where it began. A server-side redirect continues the
++// navigation it redirects, with that navigation's user activation.
++// https://wicg.github.io/cross-origin-storage/#budget-site
++class CONTENT_EXPORT CrossOriginStorageBudgetSite
++    : public DocumentUserData<CrossOriginStorageBudgetSite> {
++ public:
++  CrossOriginStorageBudgetSite(const CrossOriginStorageBudgetSite&) = delete;
++  CrossOriginStorageBudgetSite& operator=(const CrossOriginStorageBudgetSite&) =
++      delete;
++  ~CrossOriginStorageBudgetSite() override;
++
++  // Records the budget site of the document `frame` committed through
++  // `navigation`, if `frame` is an outermost main frame that inherits another
++  // site's budget from the page that started the navigation.
++  static void DidCommitNavigation(RenderFrameHostImpl* frame,
++                                  NavigationRequest* navigation);
++
++  // The site whose cross-site lookup budget pays for the lookups of `caller`:
++  // the budget site of the top-level document whose `Window` lends the caller
++  // its user activation, if that document is on the caller's COS partition,
++  // and otherwise the partition itself. A shared or service worker has no
++  // such document, so it uses its partition.
++  static net::SchemefulSite ForCaller(const CrossOriginStorageCaller& caller);
++
++ private:
++  friend DocumentUserData;
++  DOCUMENT_USER_DATA_KEY_DECL();
++
++  CrossOriginStorageBudgetSite(RenderFrameHost* rfh, net::SchemefulSite site);
++
++  // The budget site of the document in the outermost main frame `page`.
++  static net::SchemefulSite ForPage(RenderFrameHost& page);
++
++  const net::SchemefulSite site_;
++};
++
++}  // namespace content
++
++#endif  // CONTENT_BROWSER_CROSS_ORIGIN_STORAGE_CROSS_ORIGIN_STORAGE_BUDGET_SITE_H_
+diff --git a/content/browser/cross_origin_storage/cross_origin_storage_registry.cc b/content/browser/cross_origin_storage/cross_origin_storage_registry.cc
+index 302b5b96abfe8..c343be33f330e 100644
+--- a/content/browser/cross_origin_storage/cross_origin_storage_registry.cc
++++ b/content/browser/cross_origin_storage/cross_origin_storage_registry.cc
+@@ -29,6 +29,7 @@
+ #include "base/time/time.h"
+ #include "base/uuid.h"
+ #include "base/values.h"
++#include "content/browser/cross_origin_storage/cross_origin_storage_budget_site.h"
+ #include "content/browser/cross_origin_storage/cross_origin_storage_public_hash_list.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/browser/renderer_host/render_frame_host_impl.h"
+@@ -208,7 +209,7 @@ class CrossOriginStorageRegistry::StorageBackend
+     if (update_access_time &&
+         !IsUnchargedLookup(it == metadata_.end() ? nullptr : &it->second,
+                            caller) &&
+-        !ChargeCrossSiteLookup(caller.partition)) {
++        !ChargeCrossSiteLookup(caller.BudgetSite())) {
+       result.status = CrossOriginStorageStatus::kNotFound;
+       return result;
+     }
+@@ -1334,8 +1335,16 @@ void CrossOriginStorageRegistry::OpenForRead(
+     bool update_access_time,
+     OpenForReadCallback callback) {
+   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M163);
++  // The budget site depends on frames and user activation, which only the UI
++  // thread can see, so the backend gets it with the caller.
++  CrossOriginStorageCaller charged_caller = caller;
++  if (net::SchemefulSite budget_site =
++          CrossOriginStorageBudgetSite::ForCaller(caller);
++      budget_site != caller.partition) {
++    charged_caller.budget_site = std::move(budget_site);
++  }
+   backend_.AsyncCall(&StorageBackend::OpenForRead)
+-      .WithArgs(hash, caller, update_access_time)
++      .WithArgs(hash, std::move(charged_caller), update_access_time)
+       .Then(base::BindOnce(&CrossOriginStorageRegistry::OnOpenedForRead,
+                            weak_factory_.GetWeakPtr(), hash, caller,
+                            update_access_time, std::move(callback)));
+diff --git a/content/browser/cross_origin_storage/cross_origin_storage_types.h b/content/browser/cross_origin_storage/cross_origin_storage_types.h
+index f5925cb1693f7..e3be4a83bdf10 100644
+--- a/content/browser/cross_origin_storage/cross_origin_storage_types.h
++++ b/content/browser/cross_origin_storage/cross_origin_storage_types.h
+@@ -140,6 +140,16 @@ struct CONTENT_EXPORT CrossOriginStorageCaller {
+   url::Origin origin;
+   net::SchemefulSite partition;
+ 
++  // The site whose cross-site lookup budget pays for the caller's lookups, if
++  // it is another site than `partition`. Set on the UI thread for each lookup,
++  // since user activation can change it.
++  // https://wicg.github.io/cross-origin-storage/#budget-site
++  std::optional<net::SchemefulSite> budget_site;
++
++  const net::SchemefulSite& BudgetSite() const {
++    return budget_site ? *budget_site : partition;
++  }
++
+   // The frame whose `Window` lends the caller its user activation: the
+   // caller's own for a window, and the owning document's for a dedicated
+   // worker, which acts for that document. Null for a shared worker, whose
+diff --git a/content/browser/renderer_host/render_frame_host_impl.cc b/content/browser/renderer_host/render_frame_host_impl.cc
+index f3f0acb9d927e..2fafcf263c12c 100644
+--- a/content/browser/renderer_host/render_frame_host_impl.cc
++++ b/content/browser/renderer_host/render_frame_host_impl.cc
+@@ -87,6 +87,7 @@
+ #include "content/browser/closewatcher/close_listener_host.h"
+ #include "content/browser/code_cache/generated_code_cache_context.h"
+ #include "content/browser/connection_allowlist_utils.h"
++#include "content/browser/cross_origin_storage/cross_origin_storage_budget_site.h"
+ #include "content/browser/data_url_loader_factory.h"
+ #include "content/browser/declarative_performance_observer/declarative_performance_observer.h"
+ #include "content/browser/devtools/devtools_instrumentation.h"
+@@ -5940,6 +5941,7 @@ void RenderFrameHostImpl::DidNavigate(
+       !navigation_request->IsPageActivation() && !was_within_same_document;
+   if (did_create_new_document) {
+     DidCommitNewDocument(params, navigation_request);
++    CrossOriginStorageBudgetSite::DidCommitNavigation(this, navigation_request);
+   }
+ 
+   // When the frame hosts a different document, its state must be replicated

@@ -1,0 +1,383 @@
+WebNN gets the proposed `MLGraphBuilder.constant()` overload that takes a Blob and a byte range (webmachinelearning/webnn#971), behind the Cross-Origin Storage flag. The builder reads the range when `constant()` is called and sends the graph once every read has finished.
+
+diff --git a/third_party/blink/renderer/bindings/generated_in_modules.gni b/third_party/blink/renderer/bindings/generated_in_modules.gni
+index db197833f555b..8f9f91ee19337 100644
+--- a/third_party/blink/renderer/bindings/generated_in_modules.gni
++++ b/third_party/blink/renderer/bindings/generated_in_modules.gni
+@@ -800,6 +800,8 @@ generated_dictionary_sources_in_modules = [
+   "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_ml_binary_support_limits.h",
+   "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_ml_clamp_options.cc",
+   "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_ml_clamp_options.h",
++  "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_ml_constant_byte_range.cc",
++  "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_ml_constant_byte_range.h",
+   "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_ml_context_lost_info.cc",
+   "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_ml_context_lost_info.h",
+   "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_ml_context_options.cc",
+diff --git a/third_party/blink/renderer/modules/ml/webnn/ml_graph_builder.cc b/third_party/blink/renderer/modules/ml/webnn/ml_graph_builder.cc
+index 25a733625b121..84e6daf9dd430 100644
+--- a/third_party/blink/renderer/modules/ml/webnn/ml_graph_builder.cc
++++ b/third_party/blink/renderer/modules/ml/webnn/ml_graph_builder.cc
+@@ -12,6 +12,7 @@
+ #include "base/metrics/histogram_macros.h"
+ #include "base/notimplemented.h"
+ #include "base/numerics/checked_math.h"
++#include "base/numerics/safe_conversions.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/trace_event/trace_event.h"
+ #include "base/types/expected.h"
+@@ -30,12 +31,14 @@
+ #include "services/webnn/public/mojom/webnn_graph.mojom-blink.h"
+ #include "services/webnn/public/mojom/webnn_graph_builder.mojom-blink-forward.h"
+ #include "third_party/blink/public/common/tokens/tokens.h"
++#include "third_party/blink/public/platform/task_type.h"
+ #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_union_arraybufferallowshared_arraybufferviewallowshared.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_union_bigint_unrestricteddouble.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_ml_arg_min_max_options.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_ml_batch_normalization_options.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_ml_clamp_options.h"
++#include "third_party/blink/renderer/bindings/modules/v8/v8_ml_constant_byte_range.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_ml_conv_2d_options.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_ml_conv_transpose_2d_options.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_ml_cumulative_sum_options.h"
+@@ -65,6 +68,10 @@
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_ml_transpose_options.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_ml_triangular_options.h"
+ #include "third_party/blink/renderer/core/execution_context/execution_context.h"
++#include "third_party/blink/renderer/core/fileapi/blob.h"
++#include "third_party/blink/renderer/core/fileapi/file_error.h"
++#include "third_party/blink/renderer/core/fileapi/file_reader_client.h"
++#include "third_party/blink/renderer/core/fileapi/file_reader_loader.h"
+ #include "third_party/blink/renderer/core/typed_arrays/dom_array_buffer_util.h"
+ #include "third_party/blink/renderer/core/typed_arrays/dom_array_buffer_view.h"
+ #include "third_party/blink/renderer/modules/ml/ml_context.h"
+@@ -1609,6 +1616,73 @@ void FoldReshapableConstants(blink_mojom::GraphInfo& graph_info) {
+ 
+ }  // namespace
+ 
++// Reads the byte range of a Blob that backs a constant, and hands the bytes to
++// the builder that owns the constant.
++class MLGraphBuilder::BlobConstantReader final
++    : public GarbageCollected<BlobConstantReader>,
++      public FileReaderClient {
++ public:
++  BlobConstantReader(MLGraphBuilder* builder,
++                     const WebNNPendingConstantToken& handle,
++                     webnn::OperandDataType data_type,
++                     uint64_t length,
++                     scoped_refptr<base::SingleThreadTaskRunner> task_runner)
++      : builder_(builder),
++        handle_(handle),
++        data_type_(data_type),
++        length_(length),
++        loader_(MakeGarbageCollected<FileReaderLoader>(
++            this,
++            std::move(task_runner))) {}
++
++  void Start(scoped_refptr<BlobDataHandle> blob) {
++    loader_->Start(std::move(blob));
++  }
++
++  const WebNNPendingConstantToken& handle() const { return handle_; }
++  webnn::OperandDataType data_type() const { return data_type_; }
++
++  // FileReaderClient:
++  FileErrorCode DidStartLoading(uint64_t total_size) override {
++    if (total_size != length_) {
++      return FileErrorCode::kNotReadableErr;
++    }
++    bytes_.reserve(base::checked_cast<wtf_size_t>(length_));
++    return FileErrorCode::kOK;
++  }
++  FileErrorCode DidReceiveData(base::span<const uint8_t> data) override {
++    if (data.size() > length_ - bytes_.size()) {
++      return FileErrorCode::kNotReadableErr;
++    }
++    bytes_.Append(data.begin(), data.end());
++    return FileErrorCode::kOK;
++  }
++  void DidFinishLoading() override {
++    std::optional<Vector<uint8_t>> bytes;
++    if (bytes_.size() == length_) {
++      bytes = std::move(bytes_);
++    }
++    builder_->DidReadBlobConstant(this, std::move(bytes));
++  }
++  void DidFail(FileErrorCode) override {
++    builder_->DidReadBlobConstant(this, std::nullopt);
++  }
++
++  void Trace(Visitor* visitor) const override {
++    visitor->Trace(builder_);
++    visitor->Trace(loader_);
++    FileReaderClient::Trace(visitor);
++  }
++
++ private:
++  Member<MLGraphBuilder> builder_;
++  const WebNNPendingConstantToken handle_;
++  const webnn::OperandDataType data_type_;
++  const uint64_t length_;
++  Member<FileReaderLoader> loader_;
++  Vector<uint8_t> bytes_;
++};
++
+ // static
+ MLGraphBuilder* MLGraphBuilder::Create(ScriptState* script_state,
+                                        MLContext* context,
+@@ -1639,6 +1713,7 @@ void MLGraphBuilder::Trace(Visitor* visitor) const {
+   visitor->Trace(ml_context_);
+   visitor->Trace(remote_);
+   visitor->Trace(pending_resolver_);
++  visitor->Trace(pending_blob_reads_);
+   ScriptWrappable::Trace(visitor);
+ }
+ 
+@@ -1740,6 +1815,73 @@ MLOperand* MLGraphBuilder::constant(ScriptState* script_state,
+   return constant;
+ }
+ 
++MLOperand* MLGraphBuilder::constant(ScriptState* script_state,
++                                    const MLOperandDescriptor* desc,
++                                    Blob* blob,
++                                    const MLConstantByteRange* range,
++                                    ExceptionState& exception_state) {
++  webnn::ScopedTrace scoped_trace("MLGraphBuilder::constant");
++  CHECK(blob);
++  CHECK(range);
++
++  THROW_AND_RETURN_IF_ERROR(ValidateGraphBuilderState(), nullptr);
++
++  ASSIGN_OR_THROW_AND_RETURN_IF_ERROR(
++      webnn::OperandDescriptor descriptor,
++      webnn::OperandDescriptor::Create(
++          ml_context_->GetProperties(),
++          FromBlinkDataType(desc->dataType().AsEnum()), desc->shape(),
++          webnn::GetErrorLabelPrefix("constant")));
++
++  const uint64_t offset = range->offset();
++  const uint64_t length = range->length();
++  if (length != descriptor.PackedByteLength()) {
++    exception_state.ThrowTypeError(
++        Format("The range's length ({}) doesn't match the expected byte "
++               "length ({}).",
++               length, descriptor.PackedByteLength()));
++    return nullptr;
++  }
++
++  base::CheckedNumeric<uint64_t> end = offset;
++  end += length;
++  const uint64_t blob_size = blob->size();
++  if (!end.IsValid() || end.ValueOrDie() > blob_size ||
++      !base::IsValueInRangeForNumericType<int64_t>(blob_size)) {
++    exception_state.ThrowTypeError(
++        Format("The range ends past the end of the blob ({} bytes).",
++               blob_size));
++    return nullptr;
++  }
++
++  if (!ml_context_->GetProperties().data_type_limits.constant.Supports(
++          descriptor)) {
++    exception_state.ThrowTypeError(String(webnn::NotSupportedConstantError(
++        descriptor, ml_context_->GetProperties().data_type_limits.constant)));
++    return nullptr;
++  }
++
++  Blob* bytes = blob->slice(base::checked_cast<int64_t>(offset),
++                            base::checked_cast<int64_t>(end.ValueOrDie()),
++                            String(), exception_state);
++  if (exception_state.HadException()) {
++    return nullptr;
++  }
++
++  webnn::OperandDataType data_type = descriptor.data_type();
++  auto* constant =
++      MakeGarbageCollected<MLConstantOperand>(this, std::move(descriptor));
++
++  // The service gets the constant's data once the read finishes, which is
++  // before `build()` sends a graph that uses it.
++  auto* reader = MakeGarbageCollected<BlobConstantReader>(
++      this, constant->handle(), data_type, length,
++      GetExecutionContext()->GetTaskRunner(TaskType::kMachineLearning));
++  pending_blob_reads_.insert(reader);
++  reader->Start(bytes->GetBlobDataHandle());
++  return constant;
++}
++
+ MLOperand* MLGraphBuilder::constant(ScriptState* script_state,
+                                     MLTensor* tensor,
+                                     ExceptionState& exception_state) {
+@@ -3441,14 +3583,59 @@ ScriptPromise<MLGraph> MLGraphBuilder::build(ScriptState* script_state,
+ 
+   pending_resolver_ = MakeGarbageCollected<ScriptPromiseResolver<MLGraph>>(
+       script_state, exception_state.GetContext());
++  auto promise = pending_resolver_->Promise();
++
++  if (!pending_blob_reads_.empty()) {
++    // `DidReadBlobConstant()` sends the graph once the last read finishes.
++    deferred_graph_info_ = std::move(graph_info);
++    deferred_constraints_ = *std::move(graph_constraints);
++    return promise;
++  }
+ 
+   scoped_trace.AddStep("post mojo message: CreateGraph");
++  SendGraph(std::move(graph_info), *std::move(graph_constraints));
++  return promise;
++}
++
++void MLGraphBuilder::DidReadBlobConstant(BlobConstantReader* reader,
++                                         std::optional<Vector<uint8_t>> bytes) {
++  pending_blob_reads_.erase(reader);
++  if (!bytes) {
++    blob_read_failed_ = true;
++  } else if (remote_.is_bound()) {
++    UMA_HISTOGRAM_MEMORY_KB("WebNN.ConstantDataSizeInKB",
++                            base::saturated_cast<int>(bytes->size() / 1024));
++    remote_->CreatePendingConstant(reader->handle(), reader->data_type(),
++                                   mojo_base::BigBuffer(base::span(*bytes)));
++  }
++
++  if (pending_blob_reads_.empty() && deferred_graph_info_) {
++    auto constraints = *std::move(deferred_constraints_);
++    deferred_constraints_.reset();
++    SendGraph(std::move(deferred_graph_info_), std::move(constraints));
++  }
++}
++
++void MLGraphBuilder::SendGraph(
++    blink_mojom::GraphInfoPtr graph_info,
++    std::pair<MLGraph::NamedOperandDescriptors,
++              MLGraph::NamedOperandDescriptors> input_and_output_constraints) {
++  // `OnConnectionError()` already rejected the promise if the pipe is gone.
++  if (!pending_resolver_ || !remote_.is_bound()) {
++    return;
++  }
++  if (blob_read_failed_) {
++    pending_resolver_->RejectWithDOMException(
++        DOMExceptionCode::kNotReadableError,
++        "Failed to read the data of a constant backed by a Blob.");
++    pending_resolver_.Clear();
++    return;
++  }
+   remote_->CreateGraph(std::move(graph_info),
+                        blink::BindOnce(&MLGraphBuilder::DidCreateWebNNGraph,
+                                        WrapPersistent(this),
+                                        WrapPersistent(pending_resolver_.Get()),
+-                                       *std::move(graph_constraints)));
+-  return pending_resolver_->Promise();
++                                       std::move(input_and_output_constraints)));
+ }
+ 
+ void MLGraphBuilder::DidCreateWebNNGraph(
+diff --git a/third_party/blink/renderer/modules/ml/webnn/ml_graph_builder.h b/third_party/blink/renderer/modules/ml/webnn/ml_graph_builder.h
+index 0d3bdbfa09e79..2a00f739bcd9d 100644
+--- a/third_party/blink/renderer/modules/ml/webnn/ml_graph_builder.h
++++ b/third_party/blink/renderer/modules/ml/webnn/ml_graph_builder.h
+@@ -18,6 +18,7 @@
+ #include "third_party/blink/renderer/modules/ml/webnn/ml_operator.h"
+ #include "third_party/blink/renderer/modules/modules_export.h"
+ #include "third_party/blink/renderer/platform/bindings/script_wrappable.h"
++#include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_set.h"
+ #include "third_party/blink/renderer/platform/heap/collection_support/heap_vector.h"
+ #include "third_party/blink/renderer/platform/heap/member.h"
+ #include "third_party/blink/renderer/platform/heap/visitor.h"
+@@ -25,11 +26,13 @@
+ 
+ namespace blink {
+ 
++class Blob;
+ class ExceptionState;
+ class MLArgMinMaxOptions;
+ class MLBatchNormalizationOptions;
+ class MLContext;
+ class MLClampOptions;
++class MLConstantByteRange;
+ class MLConv2dOptions;
+ class MLConvTranspose2dOptions;
+ class MLCumulativeSumOptions;
+@@ -103,6 +106,11 @@ class MODULES_EXPORT MLGraphBuilder final : public ScriptWrappable {
+                       const MLOperandDescriptor* desc,
+                       const V8AllowSharedBufferSource* buffer,
+                       ExceptionState& exception_state);
++  MLOperand* constant(ScriptState* script_state,
++                      const MLOperandDescriptor* desc,
++                      Blob* blob,
++                      const MLConstantByteRange* range,
++                      ExceptionState& exception_state);
+   MLOperand* constant(ScriptState* script_state,
+                       MLTensor* tensor,
+                       ExceptionState& exception_state);
+@@ -532,6 +540,22 @@ class MODULES_EXPORT MLGraphBuilder final : public ScriptWrappable {
+   void OnConnectionError();
+ 
+  private:
++  class BlobConstantReader;
++
++  // Hands the bytes `reader` read to the service as the data of its constant,
++  // or remembers that the read failed. Once the last read finishes, sends a
++  // graph that `build()` deferred.
++  void DidReadBlobConstant(BlobConstantReader* reader,
++                           std::optional<Vector<uint8_t>> bytes);
++
++  // Sends `graph_info` to the service, or rejects `pending_resolver_` if a
++  // read of a Blob-backed constant failed. Every constant has its data by
++  // then.
++  void SendGraph(webnn::mojom::blink::GraphInfoPtr graph_info,
++                 std::pair<MLGraph::NamedOperandDescriptors,
++                           MLGraph::NamedOperandDescriptors>
++                     input_and_output_constraints);
++
+   void DidCreateWebNNGraph(
+       ScriptPromiseResolver<blink::MLGraph>* resolver,
+       std::pair<MLGraph::NamedOperandDescriptors,
+@@ -566,6 +590,20 @@ class MODULES_EXPORT MLGraphBuilder final : public ScriptWrappable {
+   // Keep the unresolved `ScriptPromiseResolver` which will be rejected when the
+   // Mojo pipe is unexpectedly disconnected.
+   Member<ScriptPromiseResolver<MLGraph>> pending_resolver_;
++
++  // The reads of Blob-backed constants still in flight. `build()` sends the
++  // graph only once this is empty, because the service needs the data of every
++  // constant before the graph that uses it.
++  HeapHashSet<Member<BlobConstantReader>> pending_blob_reads_;
++
++  // Whether a read of a Blob-backed constant failed, which fails `build()`.
++  bool blob_read_failed_ = false;
++
++  // A graph that `build()` validated while reads were still in flight.
++  webnn::mojom::blink::GraphInfoPtr deferred_graph_info_;
++  std::optional<std::pair<MLGraph::NamedOperandDescriptors,
++                          MLGraph::NamedOperandDescriptors>>
++      deferred_constraints_;
+ };
+ 
+ }  // namespace blink
+diff --git a/third_party/blink/renderer/modules/ml/webnn/ml_graph_builder.idl b/third_party/blink/renderer/modules/ml/webnn/ml_graph_builder.idl
+index f903f04439a21..a370324255ae5 100644
+--- a/third_party/blink/renderer/modules/ml/webnn/ml_graph_builder.idl
++++ b/third_party/blink/renderer/modules/ml/webnn/ml_graph_builder.idl
+@@ -26,6 +26,13 @@ dictionary MLOperatorOptions {
+   USVString label = "";
+ };
+ 
++// The byte range of a Blob that backs a constant.
++// https://github.com/webmachinelearning/webnn/issues/971
++dictionary MLConstantByteRange {
++  required [EnforceRange] unsigned long long offset;
++  required [EnforceRange] unsigned long long length;
++};
++
+ dictionary MLArgMinMaxOptions : MLOperatorOptions {
+   boolean keepDimensions = false;
+   // See spec issue https://github.com/webmachinelearning/webnn/issues/653.
+@@ -242,6 +249,11 @@ dictionary MLTriangularOptions : MLOperatorOptions {
+     RaisesException
+   ] MLOperand constant(MLOperandDescriptor desc, AllowSharedBufferSource buffer);
+ 
++  [
++    RuntimeEnabled=CrossOriginStorage,
++    RaisesException
++  ] MLOperand constant(MLOperandDescriptor desc, Blob blob, MLConstantByteRange range);
++
+   [
+     CallWith=ScriptState,
+     RaisesException
