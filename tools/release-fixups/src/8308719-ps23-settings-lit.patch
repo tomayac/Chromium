@@ -310,10 +310,10 @@ index 7eb880994f13a..0000000000000
 -</settings-subpage>
 diff --git a/chrome/browser/resources/settings/site_settings/cross_origin_storage.html.ts b/chrome/browser/resources/settings/site_settings/cross_origin_storage.html.ts
 new file mode 100644
-index 0000000000000..1f05b6c9f558b
+index 0000000000000..63745f42d42dc
 --- /dev/null
 +++ b/chrome/browser/resources/settings/site_settings/cross_origin_storage.html.ts
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,93 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -360,11 +360,11 @@ index 0000000000000..1f05b6c9f558b
 +  <div id="sortDescription" class="secondary">${this.sortDescription_()}</div>
 +
 +  <div class="list-frame without-heading">
-+    ${this.entries_.length ? '' : html`
++    ${!this.entries_.length ? html`
 +      <div class="entry-meta">$i18n{siteSettingsCrossOriginStorageEmpty}</div>
-+    `}
++    ` : ''}
 +
-+    ${this.entries_.map(item => html`
++    ${this.entries_.map((item, index) => html`
 +      <div class="entry">
 +        <div class="entry-details">
 +          <div class="entry-hash" title="${item.hash}">
@@ -399,7 +399,8 @@ index 0000000000000..1f05b6c9f558b
 +        <cr-icon-button class="icon-delete-gray"
 +            aria-label="$i18n{siteSettingsCrossOriginStorageDelete}"
 +            title="$i18n{siteSettingsCrossOriginStorageDelete}"
-+            @click="${() => this.onDeleteClick_(item)}"></cr-icon-button>
++            data-index="${index}"
++            @click="${this.onDeleteClick_}"></cr-icon-button>
 +      </div>
 +    `)}
 +  </div>
@@ -407,7 +408,7 @@ index 0000000000000..1f05b6c9f558b
 +<!--_html_template_end_-->`;
 +}
 diff --git a/chrome/browser/resources/settings/site_settings/cross_origin_storage.ts b/chrome/browser/resources/settings/site_settings/cross_origin_storage.ts
-index 5220ee810bfef..38dd0fb3a24cb 100644
+index 5220ee810bfef..93356c0741a34 100644
 --- a/chrome/browser/resources/settings/site_settings/cross_origin_storage.ts
 +++ b/chrome/browser/resources/settings/site_settings/cross_origin_storage.ts
 @@ -14,31 +14,29 @@
@@ -512,7 +513,7 @@ index 5220ee810bfef..38dd0fb3a24cb 100644
 -  declare private entries_: CrossOriginStorageEntry[];
 -  declare private sortMethod_: SortMethod;
 +  protected accessor entries_: CrossOriginStorageEntry[] = [];
-+  protected accessor sortMethod_: SortMethod = SortMethod.SIZE;
++  private accessor sortMethod_: SortMethod = SortMethod.SIZE;
  
    override connectedCallback() {
      super.connectedCallback();
@@ -611,13 +612,15 @@ index 5220ee810bfef..38dd0fb3a24cb 100644
    }
  
    private formatSize_(bytes: number): string {
-@@ -237,12 +231,16 @@ export class SettingsCrossOriginStorageElement extends
+@@ -237,12 +231,18 @@ export class SettingsCrossOriginStorageElement extends
      return `${unit === 0 ? value : value.toFixed(1)} ${units[unit]}`;
    }
  
 -  private async onDeleteClick_(e: DomRepeatEvent<CrossOriginStorageEntry>) {
 -    const entry = e.model.item;
-+  protected async onDeleteClick_(entry: CrossOriginStorageEntry) {
++  protected async onDeleteClick_(e: Event) {
++    const index = Number((e.currentTarget as HTMLElement).dataset['index']);
++    const entry = this.entries_[index]!;
      await sendWithPromise(
          'deleteCrossOriginStorageEntry', entry.algorithm, entry.hash);
      await this.refresh_();
