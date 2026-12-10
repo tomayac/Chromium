@@ -23,7 +23,9 @@ RELEASE_LOGS=${RELEASE_LOGS:-$VOLUME/chromium/release-tools/logs}
 ROOT=${COS_RELEASE_ROOT:-$VOLUME/chromium-cos-release}
 COMMAND="~/Documents/Chromium/tools/auto_release_macos.sh"
 
-export PATH="/opt/homebrew/bin:$VOLUME/chromium/depot_tools:$HOME/bin/depot_tools:/usr/bin:/bin:/usr/sbin:/sbin"
+# `autoninja` builds with the rbe-chrome-untrusted RBE project only where it
+# finds `gcert` on the PATH, which corp Macs install to /usr/local/bin.
+export PATH="/opt/homebrew/bin:$VOLUME/chromium/depot_tools:$HOME/bin/depot_tools:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export TMPDIR=${TMPDIR_OVERRIDE:-$VOLUME/tmp}
 # Pushes and fetches from GitHub go over HTTPS with gh's token, so nothing
 # asks for an SSH passphrase.
