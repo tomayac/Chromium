@@ -1,0 +1,672 @@
+Settings moved to Lit, so the Cross-Origin Storage page is a Lit element here, with its template in `cross_origin_storage.html.ts` and its styles in `cross_origin_storage.css`. Its link row and its view move into the Lit templates of the Site settings page and the privacy page.
+
+diff --git a/chrome/browser/resources/settings/BUILD.gn b/chrome/browser/resources/settings/BUILD.gn
+index 8924efc259153..6e64dc22b35fa 100644
+--- a/chrome/browser/resources/settings/BUILD.gn
++++ b/chrome/browser/resources/settings/BUILD.gn
+@@ -472,6 +472,8 @@ build_webui("build") {
+     "site_settings/clipboard_page.html.ts",
+     "site_settings/clipboard_page.ts",
+     "site_settings/constants.ts",
++    "site_settings/cross_origin_storage.html.ts",
++    "site_settings/cross_origin_storage.ts",
+     "site_settings/edit_exception_dialog.html.ts",
+     "site_settings/edit_exception_dialog.ts",
+     "site_settings/federated_identity_api_page.html.ts",
+@@ -876,6 +878,7 @@ build_webui("build") {
+     "site_settings/category_setting_exceptions.css",
+     "site_settings/chooser_exception_list.css",
+     "site_settings/chooser_exception_list_entry.css",
++    "site_settings/cross_origin_storage.css",
+     "site_settings/file_system_site_details.css",
+     "site_settings/file_system_site_entry.css",
+     "site_settings/file_system_site_entry_item.css",
+diff --git a/chrome/browser/resources/settings/privacy_page/privacy_page_index.html.ts b/chrome/browser/resources/settings/privacy_page/privacy_page_index.html.ts
+index 1b3fcd1230a9f..fe5769184f6ab 100644
+--- a/chrome/browser/resources/settings/privacy_page/privacy_page_index.html.ts
++++ b/chrome/browser/resources/settings/privacy_page/privacy_page_index.html.ts
+@@ -85,6 +85,14 @@ export function getHtml(this: SettingsPrivacyPageIndexElement) {
+     </all-sites>
+   ` : ''}
+ 
++  ${this.shouldRenderView_(
++      this.routes_.SITE_SETTINGS_CROSS_ORIGIN_STORAGE) ? html`
++    <settings-cross-origin-storage slot="view"
++        id="siteSettingsCrossOriginStorage" data-parent-view-id="privacy"
++        route-path="${this.routes_.SITE_SETTINGS_CROSS_ORIGIN_STORAGE.path}">
++    </settings-cross-origin-storage>
++  ` : ''}
++
+   ${this.shouldRenderView_(this.routes_.SITE_SETTINGS_AR) ? html`
+     <settings-ar-page slot="view" id="siteSettingsAr"
+         data-parent-view-id="privacy"
+diff --git a/chrome/browser/resources/settings/site_settings/cross_origin_storage.css b/chrome/browser/resources/settings/site_settings/cross_origin_storage.css
+new file mode 100644
+index 0000000000000..fe213a3fa2dd3
+--- /dev/null
++++ b/chrome/browser/resources/settings/site_settings/cross_origin_storage.css
+@@ -0,0 +1,95 @@
++/* Copyright 2026 The Chromium Authors
++ * Use of this source code is governed by a BSD-style license that can be
++ * found in the LICENSE file. */
++
++/* #css_wrapper_metadata_start
++ * #type=style-lit
++ * #import=chrome://resources/cr_elements/md_select_lit.css.js
++ * #import=../settings_shared_lit.css.js
++ * #include=settings-shared-lit md-select-lit
++ * #css_wrapper_metadata_end */
++
++#sort {
++  align-items: center;
++  display: flex;
++  margin: 0 var(--cr-icon-button-margin-start);
++  margin-bottom: 8px;
++  padding: 0 var(--cr-section-padding);
++}
++
++#sortMethod {
++  margin-inline-start: 1em;
++}
++
++#sortDescription {
++  margin: 0 var(--cr-icon-button-margin-start);
++  padding: 0 var(--cr-section-padding) 12px;
++}
++
++/* There is only one top-level heading here, so drop the extra leading
++ * padding lists use to sit under one. */
++.list-frame.without-heading {
++  padding-inline-start: var(--cr-section-padding);
++}
++
++#summary {
++  color: var(--cr-secondary-text-color);
++  margin: 0 var(--cr-icon-button-margin-start);
++  padding: 0 var(--cr-section-padding) 12px;
++}
++
++.entry {
++  align-items: flex-start;
++  display: flex;
++  padding: 12px 0;
++}
++
++/* A hairline between rows, matching the site rows on All sites: the shared
++   token, drawn as a border-top with the first row exempt so the list does
++   not open with a stray line under the sort control. */
++.entry + .entry {
++  border-top: var(--cr-separator-line);
++}
++
++.entry-details {
++  flex: 1;
++  min-width: 0;
++}
++
++.entry-hash {
++  font-family: monospace;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++.entry-meta {
++  color: var(--cr-secondary-text-color);
++  padding-top: 4px;
++}
++
++.origin-row {
++  align-items: center;
++  display: flex;
++  padding-top: 6px;
++}
++
++.origin-row site-favicon {
++  padding-inline-end: 8px;
++}
++
++.origin-label {
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++.origin-count {
++  color: var(--cr-secondary-text-color);
++  padding-inline-start: 8px;
++}
++
++.group-label {
++  color: var(--cr-secondary-text-color);
++  padding-top: 8px;
++}
+diff --git a/chrome/browser/resources/settings/site_settings/cross_origin_storage.html b/chrome/browser/resources/settings/site_settings/cross_origin_storage.html
+deleted file mode 100644
+index 7eb880994f13a..0000000000000
+--- a/chrome/browser/resources/settings/site_settings/cross_origin_storage.html
++++ /dev/null
+@@ -1,161 +0,0 @@
+-<style include="settings-shared md-select">
+-  #sort {
+-    align-items: center;
+-    display: flex;
+-    margin: 0 var(--cr-icon-button-margin-start);
+-    margin-bottom: 8px;
+-    padding: 0 var(--cr-section-padding);
+-  }
+-
+-  #sortMethod {
+-    margin-inline-start: 1em;
+-  }
+-
+-  #sortDescription {
+-    margin: 0 var(--cr-icon-button-margin-start);
+-    padding: 0 var(--cr-section-padding) 12px;
+-  }
+-
+-  /* There is only one top-level heading here, so drop the extra leading
+-   * padding lists use to sit under one. */
+-  .list-frame.without-heading {
+-    padding-inline-start: var(--cr-section-padding);
+-  }
+-
+-  #summary {
+-    color: var(--cr-secondary-text-color);
+-    margin: 0 var(--cr-icon-button-margin-start);
+-    padding: 0 var(--cr-section-padding) 12px;
+-  }
+-
+-  .entry {
+-    align-items: flex-start;
+-    display: flex;
+-    padding: 12px 0;
+-  }
+-
+-  /* A hairline between rows, matching the site rows on All sites: the shared
+-     token, drawn as a border-top with the first row exempt so the list does
+-     not open with a stray line under the sort control. */
+-  .entry + .entry {
+-    border-top: var(--cr-separator-line);
+-  }
+-
+-  .entry-details {
+-    flex: 1;
+-    min-width: 0;
+-  }
+-
+-  .entry-hash {
+-    font-family: monospace;
+-    overflow: hidden;
+-    text-overflow: ellipsis;
+-    white-space: nowrap;
+-  }
+-
+-  .entry-meta {
+-    color: var(--cr-secondary-text-color);
+-    padding-top: 4px;
+-  }
+-
+-  .origin-row {
+-    align-items: center;
+-    display: flex;
+-    padding-top: 6px;
+-  }
+-
+-  .origin-row site-favicon {
+-    padding-inline-end: 8px;
+-  }
+-
+-  .origin-label {
+-    overflow: hidden;
+-    text-overflow: ellipsis;
+-    white-space: nowrap;
+-  }
+-
+-  .origin-count {
+-    color: var(--cr-secondary-text-color);
+-    padding-inline-start: 8px;
+-  }
+-
+-  .group-label {
+-    color: var(--cr-secondary-text-color);
+-    padding-top: 8px;
+-  }
+-</style>
+-
+-<settings-subpage page-title="$i18n{siteSettingsCrossOriginStorage}">
+-  <div id="summary">$i18n{siteSettingsCrossOriginStorageDescription}</div>
+-
+-  <div id="sort">
+-    <label id="sortLabel">$i18n{siteSettingsAllSitesSort}</label>
+-    <select id="sortMethod" class="md-select" aria-labelledby="sortLabel"
+-        on-change="onSortMethodChanged_">
+-      <option value="[[sortMethodEnum_.SIZE]]">
+-        $i18n{siteSettingsCrossOriginStorageSortSize}
+-      </option>
+-      <option value="[[sortMethodEnum_.ORIGINS]]">
+-        $i18n{siteSettingsCrossOriginStorageSortOrigins}
+-      </option>
+-      <option value="[[sortMethodEnum_.READS]]">
+-        $i18n{siteSettingsCrossOriginStorageSortReads}
+-      </option>
+-      <option value="[[sortMethodEnum_.RECENT]]">
+-        $i18n{siteSettingsCrossOriginStorageSortRecent}
+-      </option>
+-      <option value="[[sortMethodEnum_.MIME_TYPE]]">
+-        $i18n{siteSettingsCrossOriginStorageSortMimeType}
+-      </option>
+-    </select>
+-  </div>
+-  <!-- Describes the selected option. "Used" in particular needs defining,
+-       since a site can both store a file and read it. -->
+-  <div id="sortDescription" class="secondary">[[sortDescription_(sortMethod_)]]</div>
+-
+-  <div class="list-frame without-heading">
+-    <template is="dom-if" if="[[!entries_.length]]">
+-      <div class="entry-meta">$i18n{siteSettingsCrossOriginStorageEmpty}</div>
+-    </template>
+-
+-    <template is="dom-repeat" items="[[entries_]]">
+-      <div class="entry">
+-        <div class="entry-details">
+-          <div class="entry-hash" title="[[item.hash]]">
+-            [[item.algorithm]]:[[item.hash]]
+-          </div>
+-          <div class="entry-meta">[[entrySummary_(item)]]</div>
+-
+-          <div class="group-label">
+-            $i18n{siteSettingsCrossOriginStorageStoredBy}
+-          </div>
+-          <template is="dom-repeat" items="[[item.storingOrigins]]"
+-              as="origin">
+-            <div class="origin-row">
+-              <site-favicon url="[[origin]]"></site-favicon>
+-              <span class="origin-label">[[origin]]</span>
+-            </div>
+-          </template>
+-
+-          <template is="dom-if" if="[[item.readers.length]]">
+-            <div class="group-label">
+-              $i18n{siteSettingsCrossOriginStorageReadBy}
+-            </div>
+-            <template is="dom-repeat" items="[[item.readers]]" as="reader">
+-              <div class="origin-row">
+-                <site-favicon url="[[reader.origin]]"></site-favicon>
+-                <span class="origin-label">[[reader.origin]]</span>
+-                <span class="origin-count">[[readerSummary_(reader)]]</span>
+-              </div>
+-            </template>
+-          </template>
+-        </div>
+-
+-        <cr-icon-button class="icon-delete-gray"
+-            aria-label="$i18n{siteSettingsCrossOriginStorageDelete}"
+-            title="$i18n{siteSettingsCrossOriginStorageDelete}"
+-            on-click="onDeleteClick_"></cr-icon-button>
+-      </div>
+-    </template>
+-  </div>
+-</settings-subpage>
+diff --git a/chrome/browser/resources/settings/site_settings/cross_origin_storage.html.ts b/chrome/browser/resources/settings/site_settings/cross_origin_storage.html.ts
+new file mode 100644
+index 0000000000000..1f05b6c9f558b
+--- /dev/null
++++ b/chrome/browser/resources/settings/site_settings/cross_origin_storage.html.ts
+@@ -0,0 +1,92 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++import {html} from 'chrome://resources/lit/v3_0/lit.rollup.js';
++
++import type {SettingsCrossOriginStorageElement} from './cross_origin_storage.js';
++import {SortMethod} from './cross_origin_storage.js';
++
++export function getHtml(this: SettingsCrossOriginStorageElement) {
++  return html`<!--_html_template_start_-->
++<settings-subpage page-title="$i18n{siteSettingsCrossOriginStorage}"
++    route-path="${this.routePath}">
++  <div id="summary">$i18n{siteSettingsCrossOriginStorageDescription}</div>
++
++  <div id="sort">
++    <label id="sortLabel">$i18n{siteSettingsAllSitesSort}</label>
++    <select id="sortMethod" class="md-select" aria-labelledby="sortLabel"
++        @change="${this.onSortMethodChange_}">
++      <option value="${SortMethod.SIZE}"
++          ?selected="${this.isSortMethodSelected_(SortMethod.SIZE)}">
++        $i18n{siteSettingsCrossOriginStorageSortSize}
++      </option>
++      <option value="${SortMethod.ORIGINS}"
++          ?selected="${this.isSortMethodSelected_(SortMethod.ORIGINS)}">
++        $i18n{siteSettingsCrossOriginStorageSortOrigins}
++      </option>
++      <option value="${SortMethod.READS}"
++          ?selected="${this.isSortMethodSelected_(SortMethod.READS)}">
++        $i18n{siteSettingsCrossOriginStorageSortReads}
++      </option>
++      <option value="${SortMethod.RECENT}"
++          ?selected="${this.isSortMethodSelected_(SortMethod.RECENT)}">
++        $i18n{siteSettingsCrossOriginStorageSortRecent}
++      </option>
++      <option value="${SortMethod.MIME_TYPE}"
++          ?selected="${this.isSortMethodSelected_(SortMethod.MIME_TYPE)}">
++        $i18n{siteSettingsCrossOriginStorageSortMimeType}
++      </option>
++    </select>
++  </div>
++  <!-- Describes the selected option. "Used" in particular needs defining,
++       since a site can both store a file and read it. -->
++  <div id="sortDescription" class="secondary">${this.sortDescription_()}</div>
++
++  <div class="list-frame without-heading">
++    ${this.entries_.length ? '' : html`
++      <div class="entry-meta">$i18n{siteSettingsCrossOriginStorageEmpty}</div>
++    `}
++
++    ${this.entries_.map(item => html`
++      <div class="entry">
++        <div class="entry-details">
++          <div class="entry-hash" title="${item.hash}">
++            ${item.algorithm}:${item.hash}
++          </div>
++          <div class="entry-meta">${this.entrySummary_(item)}</div>
++
++          <div class="group-label">
++            $i18n{siteSettingsCrossOriginStorageStoredBy}
++          </div>
++          ${item.storingOrigins.map(origin => html`
++            <div class="origin-row">
++              <site-favicon url="${origin}"></site-favicon>
++              <span class="origin-label">${origin}</span>
++            </div>
++          `)}
++
++          ${item.readers.length ? html`
++            <div class="group-label">
++              $i18n{siteSettingsCrossOriginStorageReadBy}
++            </div>
++            ${item.readers.map(reader => html`
++              <div class="origin-row">
++                <site-favicon url="${reader.origin}"></site-favicon>
++                <span class="origin-label">${reader.origin}</span>
++                <span class="origin-count">${reader.readLabel || ''}</span>
++              </div>
++            `)}
++          ` : ''}
++        </div>
++
++        <cr-icon-button class="icon-delete-gray"
++            aria-label="$i18n{siteSettingsCrossOriginStorageDelete}"
++            title="$i18n{siteSettingsCrossOriginStorageDelete}"
++            @click="${() => this.onDeleteClick_(item)}"></cr-icon-button>
++      </div>
++    `)}
++  </div>
++</settings-subpage>
++<!--_html_template_end_-->`;
++}
+diff --git a/chrome/browser/resources/settings/site_settings/cross_origin_storage.ts b/chrome/browser/resources/settings/site_settings/cross_origin_storage.ts
+index 5220ee810bfef..38dd0fb3a24cb 100644
+--- a/chrome/browser/resources/settings/site_settings/cross_origin_storage.ts
++++ b/chrome/browser/resources/settings/site_settings/cross_origin_storage.ts
+@@ -14,31 +14,29 @@
+  * the whole.
+  */
+ import 'chrome://resources/cr_elements/cr_icon_button/cr_icon_button.js';
+-import 'chrome://resources/cr_elements/cr_shared_style.css.js';
+-import './md_select.css.js';
+-import '../settings_shared.css.js';
+ import '../settings_page/settings_subpage.js';
+ import '../site_favicon.js';
+ 
++import {WebUiListenerMixinLit} from 'chrome://resources/cr_elements/web_ui_listener_mixin_lit.js';
++import {assertNotReachedCase} from 'chrome://resources/js/assert.js';
+ import {sendWithPromise} from 'chrome://resources/js/cr.js';
+-import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
+ import {PluralStringProxyImpl} from 'chrome://resources/js/plural_string_proxy.js';
+-import type {DomRepeatEvent} from 'chrome://resources/polymer/v3_0/polymer/polymer_bundled.min.js';
+-import {PolymerElement} from 'chrome://resources/polymer/v3_0/polymer/polymer_bundled.min.js';
++import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
+ 
++import {loadTimeData} from '../i18n_setup.js';
+ import {routes} from '../route.js';
+ import type {Route} from '../router.js';
+-import {RouteObserverMixin} from '../router.js';
+-import {WebUiListenerMixin} from '../web_ui_listener_mixin.js';
++import {SettingsViewMixinLit} from '../settings_page/settings_view_mixin_lit.js';
+ 
+-import {getTemplate} from './cross_origin_storage.html.js';
++import {getCss} from './cross_origin_storage.css.js';
++import {getHtml} from './cross_origin_storage.html.js';
+ 
+ /** One origin's reading history for an entry. */
+ export interface CrossOriginStorageReader {
+   origin: string;
+   count: number;
+   lastReadAt: number;
+-  // Filled in after fetching, see refresh_().
++  // Filled in after fetching, see `refresh_()`.
+   readLabel?: string;
+ }
+ 
+@@ -52,11 +50,11 @@ export interface CrossOriginStorageEntry {
+   storingOrigins: string[];
+   readers: CrossOriginStorageReader[];
+   totalReads: number;
+-  // Filled in after fetching, see refresh_().
++  // Filled in after fetching, see `refresh_()`.
+   readLabel?: string;
+ }
+ 
+-enum SortMethod {
++export enum SortMethod {
+   SIZE = 'size',
+   ORIGINS = 'origins',
+   READS = 'reads',
+@@ -65,7 +63,7 @@ enum SortMethod {
+ }
+ 
+ const SettingsCrossOriginStorageElementBase =
+-    RouteObserverMixin(WebUiListenerMixin(PolymerElement));
++    SettingsViewMixinLit(WebUiListenerMixinLit(CrLitElement));
+ 
+ export class SettingsCrossOriginStorageElement extends
+     SettingsCrossOriginStorageElementBase {
+@@ -73,31 +71,23 @@ export class SettingsCrossOriginStorageElement extends
+     return 'settings-cross-origin-storage';
+   }
+ 
+-  static get template() {
+-    return getTemplate();
++  static override get styles() {
++    return getCss();
+   }
+ 
+-  static get properties() {
++  override render() {
++    return getHtml.bind(this)();
++  }
++
++  static override get properties() {
+     return {
+-      entries_: {
+-        type: Array,
+-        value: () => [],
+-      },
+-
+-      sortMethod_: {
+-        type: String,
+-        value: SortMethod.SIZE,
+-      },
+-
+-      sortMethodEnum_: {
+-        type: Object,
+-        value: SortMethod,
+-      },
++      entries_: {type: Array},
++      sortMethod_: {type: String},
+     };
+   }
+ 
+-  declare private entries_: CrossOriginStorageEntry[];
+-  declare private sortMethod_: SortMethod;
++  protected accessor entries_: CrossOriginStorageEntry[] = [];
++  protected accessor sortMethod_: SortMethod = SortMethod.SIZE;
+ 
+   override connectedCallback() {
+     super.connectedCallback();
+@@ -109,11 +99,13 @@ export class SettingsCrossOriginStorageElement extends
+     this.refresh_();
+   }
+ 
+-  override currentRouteChanged(route: Route) {
++  override currentRouteChanged(newRoute: Route, oldRoute?: Route) {
++    super.currentRouteChanged(newRoute, oldRoute);
+     // The view manager hides this element and keeps it alive, so
+-    // connectedCallback runs once for the life of the settings page, and
++    // `connectedCallback()` runs once for the life of the settings page, and
+     // re-entering the subpage has to refresh what was shown before.
+-    if (route === routes.SITE_SETTINGS_CROSS_ORIGIN_STORAGE) {
++    if (newRoute === routes.SITE_SETTINGS_CROSS_ORIGIN_STORAGE &&
++        newRoute !== oldRoute) {
+       this.refresh_();
+     }
+   }
+@@ -121,7 +113,7 @@ export class SettingsCrossOriginStorageElement extends
+   private async refresh_() {
+     const entries: CrossOriginStorageEntry[] =
+         await sendWithPromise('getCrossOriginStorageEntries');
+-    // "read once" vs "read 5 times" is a plural form, which only the browser
++    // "read once" and "read 5 times" are plural forms, which only the browser
+     // can resolve, and only asynchronously. Resolving every label up front
+     // keeps the template a plain property read.
+     await Promise.all(entries.map(async entry => {
+@@ -138,7 +130,12 @@ export class SettingsCrossOriginStorageElement extends
+         'siteSettingsCrossOriginStorageReadCount', count);
+   }
+ 
+-  private sortDescription_(method: SortMethod): string {
++  protected isSortMethodSelected_(method: SortMethod): boolean {
++    return this.sortMethod_ === method;
++  }
++
++  protected sortDescription_(): string {
++    const method = this.sortMethod_;
+     switch (method) {
+       case SortMethod.SIZE:
+         return loadTimeData.getString(
+@@ -156,11 +153,11 @@ export class SettingsCrossOriginStorageElement extends
+         return loadTimeData.getString(
+             'siteSettingsCrossOriginStorageSortMimeTypeDesc');
+       default:
+-        return '';
++        assertNotReachedCase(method);
+     }
+   }
+ 
+-  private onSortMethodChanged_(e: Event) {
++  protected onSortMethodChange_(e: Event) {
+     this.sortMethod_ = (e.target as HTMLSelectElement).value as SortMethod;
+     this.entries_ = this.sorted_(this.entries_.slice());
+   }
+@@ -172,7 +169,8 @@ export class SettingsCrossOriginStorageElement extends
+    */
+   private sorted_(entries: CrossOriginStorageEntry[]):
+       CrossOriginStorageEntry[] {
+-    switch (this.sortMethod_) {
++    const method = this.sortMethod_;
++    switch (method) {
+       case SortMethod.SIZE:
+         return entries.sort((a, b) => b.size - a.size);
+       case SortMethod.ORIGINS:
+@@ -193,7 +191,7 @@ export class SettingsCrossOriginStorageElement extends
+         return entries.sort(
+             (a, b) => a.mimeType.localeCompare(b.mimeType) || b.size - a.size);
+       default:
+-        return entries;
++        assertNotReachedCase(method);
+     }
+   }
+ 
+@@ -206,7 +204,7 @@ export class SettingsCrossOriginStorageElement extends
+     return origins.size;
+   }
+ 
+-  private entrySummary_(entry: CrossOriginStorageEntry): string {
++  protected entrySummary_(entry: CrossOriginStorageEntry): string {
+     const parts = [this.formatSize_(entry.size)];
+     if (entry.mimeType) {
+       parts.push(entry.mimeType);
+@@ -219,11 +217,7 @@ export class SettingsCrossOriginStorageElement extends
+           'siteSettingsCrossOriginStorageLastRead',
+           new Date(entry.lastReadAt).toLocaleString()));
+     }
+-    return parts.join(' \u00b7 ');
+-  }
+-
+-  private readerSummary_(reader: CrossOriginStorageReader): string {
+-    return reader.readLabel || '';
++    return parts.join(' · ');
+   }
+ 
+   private formatSize_(bytes: number): string {
+@@ -237,12 +231,16 @@ export class SettingsCrossOriginStorageElement extends
+     return `${unit === 0 ? value : value.toFixed(1)} ${units[unit]}`;
+   }
+ 
+-  private async onDeleteClick_(e: DomRepeatEvent<CrossOriginStorageEntry>) {
+-    const entry = e.model.item;
++  protected async onDeleteClick_(entry: CrossOriginStorageEntry) {
+     await sendWithPromise(
+         'deleteCrossOriginStorageEntry', entry.algorithm, entry.hash);
+     await this.refresh_();
+   }
++
++  // SettingsViewMixinLit implementation.
++  override focusBackButton() {
++    this.shadowRoot.querySelector('settings-subpage')!.focusBackButton();
++  }
+ }
+ 
+ declare global {
+diff --git a/chrome/browser/resources/settings/site_settings/site_settings_page.html.ts b/chrome/browser/resources/settings/site_settings/site_settings_page.html.ts
+index 718be88323252..f87ca311914f8 100644
+--- a/chrome/browser/resources/settings/site_settings/site_settings_page.html.ts
++++ b/chrome/browser/resources/settings/site_settings/site_settings_page.html.ts
+@@ -37,6 +37,11 @@ export function getHtml(this: SettingsSiteSettingsPageElement) {
+       @click="${this.onSiteSettingsAllClick_}"
+       role-description="$i18n{subpageArrowRoleDescription}">
+   </cr-link-row>
++  <cr-link-row id="crossOriginStorage"
++      label="$i18n{siteSettingsCrossOriginStorageLink}"
++      @click="${this.onCrossOriginStorageClick_}"
++      role-description="$i18n{subpageArrowRoleDescription}">
++  </cr-link-row>
+   <div class="cr-row first line-only">
+     <h2>$i18n{siteSettingsPermissions}</h2>
+   </div>
+diff --git a/chrome/browser/resources/settings/site_settings/site_settings_page.ts b/chrome/browser/resources/settings/site_settings/site_settings_page.ts
+index e41c832efb188..c22481f283b81 100644
+--- a/chrome/browser/resources/settings/site_settings/site_settings_page.ts
++++ b/chrome/browser/resources/settings/site_settings/site_settings_page.ts
+@@ -586,7 +586,7 @@ export class SettingsSiteSettingsPageElement extends
+     Router.getInstance().navigateTo(routes.SITE_SETTINGS_ALL);
+   }
+ 
+-  private onCrossOriginStorageClick_() {
++  protected onCrossOriginStorageClick_() {
+     Router.getInstance().navigateTo(routes.SITE_SETTINGS_CROSS_ORIGIN_STORAGE);
+   }
+ 
+@@ -628,6 +628,10 @@ export class SettingsSiteSettingsPageElement extends
+         `${routes.SITE_SETTINGS_ALL.path}`,
+         '#allSites',
+       ],
++      [
++        `${routes.SITE_SETTINGS_CROSS_ORIGIN_STORAGE.path}`,
++        '#crossOriginStorage',
++      ],
+     ]);
+ 
+     const siteSettingsLists =

@@ -45,7 +45,10 @@ The rebase resolves two kinds of conflict by itself, and records each in
 `results/rebase-resolutions-<date>.md` in the release checkout: numbered enum
 entries that `main` and a CL both append, which it renumbers after `main`'s,
 and entries both add at the same spot of a sorted list. git's `rerere` replays
-any resolution made by hand before. Any other conflict stops the run.
+any resolution made by hand before. A file that `main` deleted and a CL
+changes keeps `main`'s deletion when the CL has a release fixup at its
+patchset, since the fixup is where that change moves. Any other conflict stops
+the run.
 
 A CL that applies but no longer builds on the newest `main` gets a release
 fixup: `release-fixups/<project>/<CL>-ps<N>-<name>.patch`, a patch whose first

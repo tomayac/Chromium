@@ -517,10 +517,21 @@ def pick(cwd, base, cls, project, state):
           {'commit': info['commit'], 'replayed': True})
       print(f'Resolved "{info["commit"]}" as recorded before.')
     else:
-      resolved = resolve_enum_appends(cwd, info['files'])
-      if not resolved:
+      files = info['files']
+      dropped = deleted_by_main(cwd, files) if fixup_for_pick(
+          cwd, cls, project) else []
+      if dropped:
+        git('rm', '-q', '--', *dropped, cwd=cwd)
+        state.setdefault('resolutions', []).append(
+            {'commit': info['commit'], 'deleted': dropped})
+        print(f'Kept main\'s deletion of {", ".join(dropped)}, which '
+              f'"{info["commit"]}" changes: its release fixup ports that.')
+        files = [name for name in files if name not in dropped]
+      resolved = resolve_enum_appends(cwd, files)
+      if resolved is None or not (resolved or dropped):
         raise Failed(f'A CL no longer applies in {cwd}.', conflict=info)
-      git('add', '--', *info['files'], cwd=cwd)
+      if files:
+        git('add', '--', *files, cwd=cwd)
       for name, mapping in resolved:
         record = {'commit': info['commit'], 'file': name,
                   'renumbered': {str(k): v for k, v in mapping.items()}}
@@ -538,6 +549,32 @@ def pick(cwd, base, cls, project, state):
     sys.stdout.write(result.stdout + result.stderr)
     if result.returncode and not in_progress(cwd):
       raise Failed(f'git cherry-pick --continue failed in {cwd}.')
+
+
+def deleted_by_main(cwd, files):
+  """The conflicted `files` that `main` deleted and the CL being picked
+  changed: those with the CL's version (stage 3) and no `main` one (stage 2).
+  """
+  stages = {}
+  for line in git('ls-files', '-u', '--', *files, cwd=cwd).stdout.splitlines():
+    meta, name = line.split('\t', 1)
+    stages.setdefault(name, set()).add(meta.split()[2])
+  return sorted(name for name, found in stages.items()
+                if '2' not in found and '3' in found)
+
+
+def fixup_for_pick(cwd, cls, project):
+  """Whether the CL being picked has a release fixup at its patchset.
+
+  `rerere` replays content conflicts only, so a file `main` deleted would stop
+  every run. When the CL has a fixup, which is where its change to that file
+  moves, the deletion stands.
+  """
+  head = git('rev-parse', '--verify', '-q', 'CHERRY_PICK_HEAD', cwd=cwd,
+             check=False).stdout.strip()
+  cl = next((c for c in cls if c['sha'] == head), None)
+  return bool(cl and glob.glob(os.path.join(
+      FIXUPS, project, f'{cl["number"]}-ps{cl["ps"]}-*.patch')))
 
 
 def conflict_markers(cwd, name):
@@ -671,6 +708,11 @@ def write_resolutions(state):
     if record.get('replayed'):
       lines.append(f'- {record["commit"]}: resolved as recorded in an earlier '
                    'run (git rerere)')
+      continue
+    if record.get('deleted'):
+      lines.append(f'- {record["commit"]}: kept main\'s deletion of ' +
+                   ', '.join(f'`{name}`' for name in record['deleted']) +
+                   '; the release fixup ports the change')
       continue
     if not record['renumbered']:
       lines.append(f'- {record["commit"]}, `{record["file"]}`: merged the '
