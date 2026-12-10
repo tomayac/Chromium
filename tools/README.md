@@ -25,7 +25,10 @@ and releases it here if the tests pass. Each stage can run again with
    from Gerrit as the related changes of the CLs the last release was built
    from. A run stops here when a release of the last three days has the same
    patchsets.
-2. `sync`: `gclient sync`.
+2. `sync`: `gclient sync`. When googlesource throttles it with HTTP 429, it
+   retries after 10, 20, and 40 minutes with 4 jobs. A cookie in
+   `~/.gitcookies` (from https://chromium.googlesource.com/new-password)
+   authenticates the fetches, which raises the limit.
 3. `rebase`: cherry-picks the CLs onto `main`, and the devtools-frontend CLs
    onto the revision `main` pins, then applies the release fixups.
 4. `build`, `package`, `test`: builds Chromium.app, zips it, and runs the

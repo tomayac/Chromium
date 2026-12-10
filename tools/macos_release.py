@@ -106,6 +106,10 @@ def public_gitconfig():
           skipping = line.lstrip().lower().startswith('[url ')
         if not skipping:
           kept.append(line)
+  # googlesource throttles anonymous fetches hard enough to fail a sync.
+  cookies = os.path.expanduser('~/.gitcookies')
+  if os.path.exists(cookies) and not any('cookiefile' in l for l in kept):
+    kept.append(f'[http]\n\tcookiefile = {cookies}\n')
   os.makedirs(ROOT, exist_ok=True)
   path = os.path.join(ROOT, 'gitconfig')
   with open(path, 'w') as f:
@@ -263,6 +267,44 @@ def in_progress(cwd):
   return False
 
 
+# googlesource answers anonymous fetches it throttles with HTTP 429. These are
+# the waits, in minutes, before each retry of a throttled sync.
+THROTTLE_WAITS = (10, 20, 40)
+THROTTLED_JOBS = 4
+
+
+def gclient_sync(log):
+  """Runs `gclient sync`, and retries it with fewer jobs while it is throttled.
+
+  Each attempt starts `log` afresh, so it holds the output of the last one.
+  """
+  waits = list(THROTTLE_WAITS)
+  jobs = []
+  while True:
+    if os.path.exists(log):
+      os.remove(log)
+    try:
+      run('gclient', 'sync', '-D', '--force', '--reset', '--no-history', *jobs,
+          cwd=ROOT, log=log)
+      return
+    except Failed as error:
+      with open(log) as f:
+        throttled = 'HTTP 429' in f.read()
+      if not throttled:
+        raise
+      if not waits:
+        raise Failed(
+            f'googlesource kept answering HTTP 429 (Too Many Requests) after '
+            f'{len(THROTTLE_WAITS)} retries. Check that ~/.gitcookies holds a '
+            'current cookie from https://chromium.googlesource.com/new-password'
+            ', then resume with `--from sync`.\n' + str(error)) from error
+      wait = waits.pop(0)
+      print(f'googlesource answered HTTP 429. Retrying in {wait} minutes with '
+            f'{THROTTLED_JOBS} jobs.', flush=True)
+      time.sleep(wait * 60)
+      jobs = ['-j', str(THROTTLED_JOBS)]
+
+
 def sync(state, args):
   if not os.path.exists(SRC):
     git('worktree', 'add', '--detach', SRC, state['base'], cwd=MAIN_SRC)
@@ -276,11 +318,8 @@ def sync(state, args):
                    '`--from rebase`, or drop it with `git cherry-pick --abort`.')
   git('checkout', '--force', '-B', BRANCH, state['base'])
   log = os.path.join(ROOT, 'gclient-sync.log')
-  if os.path.exists(log):
-    os.remove(log)
   try:
-    run('gclient', 'sync', '-D', '--force', '--reset', '--no-history',
-        cwd=ROOT, log=log)
+    gclient_sync(log)
   except Failed:
     # When `main` moves to a newer Xcode, `mac_toolchain.py` accepts its
     # license with `sudo`, which only a person at a terminal can do.
