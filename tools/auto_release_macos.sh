@@ -73,18 +73,30 @@ if (( scheduled )); then
 fi
 mkdir -p "$RELEASE_LOGS" "$TMPDIR" "$ROOT"
 
-# One run at a time: a scheduled run waits for no one, so it stops instead.
-LOCK="$ROOT/run.lock"
-if ! mkdir "$LOCK" 2>/dev/null; then
-  if kill -0 "$(cat "$LOCK/pid" 2>/dev/null)" 2>/dev/null; then
-    print -u2 "Another run is going (pid $(cat "$LOCK/pid")). Stopping."
-    (( scheduled )) && exit 0
-    exit 1
-  fi
-  rm -rf "$LOCK" && mkdir "$LOCK"
+# One run at a time, whether launchd or a terminal started it: the second to
+# come stops. A scheduled run stops quietly, and one started by hand says why.
+# The lock is the kernel's, on a file this shell keeps open, so it ends with
+# the shell even after a crash, and two runs can never both take it. Nothing
+# else may open `run.flock`, since closing any file descriptor of it drops the
+# lock. `run.pid` names the run that has it, for the message.
+zmodload zsh/system
+LOCK="$ROOT/run.flock"
+# `zsystem flock` opens the file without creating it.
+: >>"$LOCK"
+if ! zsystem flock -t 0 -f lock_fd "$LOCK" 2>/dev/null; then
+  print -u2 "Another run is going (pid $(cat "$ROOT/run.pid" 2>/dev/null)). Stopping."
+  (( scheduled )) && exit 0
+  exit 1
 fi
-print $$ >"$LOCK/pid"
-trap 'rm -rf "$LOCK"' EXIT
+print $$ >"$ROOT/run.pid"
+# The lock directory of the runs before the kernel lock, which a run started
+# with the old script may still hold.
+if [[ -d $ROOT/run.lock ]] && kill -0 "$(cat "$ROOT/run.lock/pid" 2>/dev/null)" 2>/dev/null; then
+  print -u2 "Another run is going (pid $(cat "$ROOT/run.lock/pid")). Stopping."
+  (( scheduled )) && exit 0
+  exit 1
+fi
+rm -rf "$ROOT/run.lock"
 
 LOG="$RELEASE_LOGS/macos-release-$(date +%Y-%m-%d-%H%M).log"
 print "Logging to $LOG"
