@@ -13,8 +13,16 @@ with. The script sets up its own environment, so it also
 works pasted into any terminal. It keeps the Mac awake while it builds, and
 logs to `/Volumes/SanDisk/chromium/release-tools/logs/macos-release-*.log`.
 
+macOS does not let a launchd job read `~/Documents` or the SanDisk volume, so
+the job only asks GitHub whether a release is due, and if so, opens Terminal
+and runs the release there, with Terminal's access to both. macOS asks for
+that access once, and `--check` brings the questions up right away. The
+Terminal window closes itself after a run that succeeded, and stays open with
+the log after one that failed.
+
 ```sh
 tools/install_macos_release.sh            # Install or update the job.
+tools/install_macos_release.sh --check    # Ask for Terminal's access now.
 tools/install_macos_release.sh --remove   # Uninstall it.
 ```
 

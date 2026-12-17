@@ -78,6 +78,7 @@ LOCK="$ROOT/run.lock"
 if ! mkdir "$LOCK" 2>/dev/null; then
   if kill -0 "$(cat "$LOCK/pid" 2>/dev/null)" 2>/dev/null; then
     print -u2 "Another run is going (pid $(cat "$LOCK/pid")). Stopping."
+    (( scheduled )) && exit 0
     exit 1
   fi
   rm -rf "$LOCK" && mkdir "$LOCK"
