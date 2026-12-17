@@ -4,7 +4,8 @@
 """Opens an issue when the weekly macOS release did not go out.
 
 A launchd job on the Mac that builds Chromium with Cross-Origin Storage runs
-`auto_release_macos.sh` every Wednesday at 10:00. It releases unless a release
+`auto_release_macos.sh` every Wednesday at 10:00, and on each later day at
+10:00 and at login until the week's release is out. It releases unless a release
 of the three days before has the same CLs. The GitHub releases of this
 repository are the record of what went out: when the newest macOS release is
 older than the Mac's last run (minus those three days), and that run is more
@@ -119,7 +120,7 @@ def main():
   since = f' since {published:%B %-d}' if published else ''
   body = f'''@{OWNER} The weekly macOS release on your Mac was due on {run:%B %-d}, but nothing has been released{since}. The Mac may have been off or asleep with the SanDisk volume unmounted, or the run may not have started.
 
-Turn on the Mac, make sure the SanDisk volume is mounted, and paste this in any terminal:
+The Mac releases on its own the next time it is on at 10:00 or you log in, with the SanDisk volume mounted. To release right away, paste this in any terminal:
 
 ```sh
 {COMMAND}

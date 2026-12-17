@@ -4,8 +4,12 @@
 # Weekly macOS releases
 
 A launchd job on the Mac that builds Chromium with Cross-Origin Storage runs
-`auto_release_macos.sh` every Wednesday at 10:00, and launchd catches up on a
-run the Mac slept through. The script sets up its own environment, so it also
+`auto_release_macos.sh` every Wednesday at 10:00. It also starts the script
+every other day at 10:00 and at login, and those runs release only when the
+week's release is still missing, so a week the Mac was off on Wednesday
+releases on the first day it is on. launchd catches up on a start the Mac
+slept through. A run of the week that failed waits for its issue to be dealt
+with. The script sets up its own environment, so it also
 works pasted into any terminal. It keeps the Mac awake while it builds, and
 logs to `/Volumes/SanDisk/chromium/release-tools/logs/macos-release-*.log`.
 
@@ -62,7 +66,7 @@ workflow, which opens an issue that mentions the owner, with the end of the
 log and the commands that resume the run. The workflow opens it, and not the
 script, because GitHub emails nobody about an issue they opened themselves.
 
-The Mac may be off on Wednesday, so the watchdog also checks daily whether a
-macOS release has gone out since the last scheduled run. If not, it opens an
-issue with the command to paste, and it closes the issues again once a release
+The watchdog also checks daily whether a macOS release has gone out since the
+last scheduled run. If not, it opens an issue with the command to paste, for
+when the Mac stays off, and it closes the issues again once a release
 is out. Run it by hand with the `test` input to check that its email arrives.

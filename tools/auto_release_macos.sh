@@ -7,6 +7,12 @@
 #
 #   ~/Documents/Chromium/tools/auto_release_macos.sh [macos_release.py options]
 #
+# launchd starts it with `--scheduled` every day at 10:00 and at login. Those
+# runs stop right away when the week's release, due Wednesdays, is out
+# already, or when a run of this week failed and its issue is waiting for a
+# fix. So a week the Mac was off on Wednesday releases on the first day it is
+# on, and a failed run opens a single issue.
+#
 # It works from any directory and without a terminal of its own: it sets up
 # the PATH and git's credentials, keeps the Mac awake while it builds, and
 # logs to $RELEASE_LOGS/macos-release-*.log. If `macos_release.py` fails, the
@@ -35,9 +41,35 @@ export GIT_CONFIG_VALUE_0='git@github.com:'
 export GIT_CONFIG_KEY_1=credential.helper
 export GIT_CONFIG_VALUE_1='!gh auth git-credential'
 
+scheduled=0
+if [[ ${1:-} == --scheduled ]]; then
+  scheduled=1
+  shift
+fi
+
 if [[ ! -d $VOLUME/chromium/src ]]; then
   print -u2 "$VOLUME is not mounted, so there is no Chromium checkout to build."
+  (( scheduled )) && exit 0
   exit 1
+fi
+
+if (( scheduled )); then
+  # The newest Wednesday, today included.
+  wednesday=$(date -v-$(( ($(date +%u) + 4) % 7 ))d +%Y-%m-%d)
+  if ! newest=$(gh release list -R "$GITHUB_REPO" -L 30 --json tagName -q \
+      '[.[].tagName | select(startswith("chromium-cos-macos-arm64-"))] | sort | last // ""'); then
+    print -u2 "GitHub is out of reach. Trying again at the next start."
+    exit 0
+  fi
+  released=${${newest#chromium-cos-macos-arm64-}[1,10]}
+  if [[ -n $released && ! $released < $wednesday ]]; then
+    print "$newest is this week's release. Nothing to do."
+    exit 0
+  fi
+  if [[ -e $ROOT/failure.json && ! $(date -r "$ROOT/failure.json" +%Y-%m-%d) < $wednesday ]]; then
+    print "A run of this week failed. Resume it as its issue says."
+    exit 0
+  fi
 fi
 mkdir -p "$RELEASE_LOGS" "$TMPDIR" "$ROOT"
 

@@ -2,9 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Thomas Steiner
 #
-# Installs the launchd job that runs `auto_release_macos.sh` every Wednesday
-# at 10:00. If the Mac sleeps then, launchd runs it once it wakes. If it is
-# off, the release watchdog workflow on GitHub opens an issue instead.
+# Installs the launchd job that starts `auto_release_macos.sh --scheduled`
+# every day at 10:00 and at login. If the Mac sleeps then, launchd starts it
+# once it wakes. The script releases only when the week's release, due
+# Wednesdays, is still missing, so a week the Mac was off on Wednesday
+# releases on the first day it is on. Until then, the release watchdog
+# workflow on GitHub opens an issue.
 #
 #   tools/install_macos_release.sh            # install or update
 #   tools/install_macos_release.sh --remove   # uninstall
@@ -34,16 +37,17 @@ cat >"$PLIST" <<EOF
   <array>
     <string>/bin/zsh</string>
     <string>$SCRIPT</string>
+    <string>--scheduled</string>
   </array>
   <key>StartCalendarInterval</key>
   <dict>
-    <key>Weekday</key>
-    <integer>3</integer>
     <key>Hour</key>
     <integer>10</integer>
     <key>Minute</key>
     <integer>0</integer>
   </dict>
+  <key>RunAtLoad</key>
+  <true/>
   <key>StandardOutPath</key>
   <string>$HOME/Library/Logs/chromium-cos-macos-release.log</string>
   <key>StandardErrorPath</key>
@@ -55,4 +59,4 @@ cat >"$PLIST" <<EOF
 EOF
 plutil -lint "$PLIST" >/dev/null
 launchctl bootstrap "$DOMAIN" "$PLIST"
-print "Installed $LABEL: $SCRIPT runs every Wednesday at 10:00."
+print "Installed $LABEL: $SCRIPT starts daily at 10:00 and at login, releasing when a week's release is missing."
