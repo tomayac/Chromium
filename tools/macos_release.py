@@ -440,16 +440,18 @@ _DIFF3_HUNK = re.compile(r'^<<<<<<< [^\n]*\n(.*?)^\|\|\|\|\|\|\| [^\n]*\n(.*?)'
 
 
 def _insertion_union(cwd, name):
-  """Resolves a test file in which `main` and a CL only add code, at the same
-  spots, such as new tests appended to the end of the file.
+  """Resolves a file whose conflicts are all of two plain kinds, which need
+  the merge base to tell apart, so this merges the index stages again with it:
 
-  The working tree does not show the merge base, so this merges the index
-  stages again with it. When the base of every conflict is empty, it keeps
-  both sides, `main`'s first, with #include lines in sorted order. Returns
-  the file's text, or None.
+  - `main` and a CL both add code at the same spot, and the base has nothing
+    there, such as new tests appended to the end of a file. Only in test
+    files, it keeps both, `main`'s first, with #include lines in sorted order.
+  - `main` deletes lines, such as an API it moved elsewhere, that the CL kept
+    unchanged and added its own lines next to. It keeps the deletion and the
+    CL's added lines.
+
+  Returns the file's text, or None.
   """
-  if not _TEST_FILE.search(name):
-    return None
   with tempfile.TemporaryDirectory() as tmp:
     paths = []
     for stage in (2, 1, 3):
@@ -462,13 +464,23 @@ def _insertion_union(cwd, name):
     merged = run('git', 'merge-file', '--diff3', '-p', *paths, cwd=cwd,
                  check=False, capture=True).stdout
   hunks = list(_DIFF3_HUNK.finditer(merged))
-  if not hunks or any(h.group(2) for h in hunks):
+  if not hunks:
     return None
   out, pos = [], 0
   for h in hunks:
-    lines = (h.group(1) + h.group(3)).splitlines(True)
-    if all(line.startswith('#include ') for line in lines):
-      lines.sort()
+    ours, base, theirs = (part.splitlines(True) for part in h.groups())
+    if not base and _TEST_FILE.search(name):
+      lines = ours + theirs
+      if all(line.startswith('#include ') for line in lines):
+        lines.sort()
+    elif base and not ours and len(theirs) > len(base) and \
+        theirs[:len(base)] == base:
+      lines = theirs[len(base):]
+    elif base and not ours and len(theirs) > len(base) and \
+        theirs[-len(base):] == base:
+      lines = theirs[:-len(base)]
+    else:
+      return None
     out += [merged[pos:h.start()], *lines]
     pos = h.end()
   out.append(merged[pos:])
@@ -596,8 +608,8 @@ def pick(cwd, base, cls, project, state):
           record['kept_both'] = True
         state.setdefault('resolutions', []).append(record)
         if mapping is None:
-          print(f'Kept the code that both main and "{info["commit"]}" add to '
-                f'{name}, main\'s first.')
+          print(f'Merged what main and "{info["commit"]}" add to and delete '
+                f'from {name}, with both sides\' additions.')
         elif mapping:
           print(f'Renumbered the entries "{info["commit"]}" appends to '
                 f'{name}: ' + ', '.join(f'{k} to {v}'
@@ -783,8 +795,8 @@ def write_resolutions(state):
                    '; the release fixup ports the change')
       continue
     if record.get('kept_both'):
-      lines.append(f'- {record["commit"]}, `{record["file"]}`: kept the code '
-                   'both sides added at the same spots, main\'s first')
+      lines.append(f'- {record["commit"]}, `{record["file"]}`: kept what both '
+                   'sides add, and the lines main deletes deleted')
       continue
     if not record['renumbered']:
       lines.append(f'- {record["commit"]}, `{record["file"]}`: merged the '
