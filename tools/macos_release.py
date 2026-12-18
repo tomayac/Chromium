@@ -434,13 +434,14 @@ def _sorted_union(ours, theirs):
 
 
 def resolve_enum_appends(cwd, files):
-  """Resolves every conflict in `files` that `_renumber()` or
-  `_sorted_union()` can, or none.
+  """Resolves the files in `files` whose every conflict `_renumber()` or
+  `_sorted_union()` can resolve, and leaves the others as they are.
 
-  Returns [(file, mapping)], or None if any block is another kind of
-  conflict, in which case nothing is written.
+  Returns ([(file, mapping)], [file left]). A file is left when any of its
+  blocks is another kind of conflict, so that a person resolves only those,
+  and every file is left when the same entry would get different numbers.
   """
-  results, texts = [], {}
+  results, texts, left = [], {}, []
   for name in files:
     path = os.path.join(cwd, name)
     with open(path) as f:
@@ -466,22 +467,25 @@ def resolve_enum_appends(cwd, files):
       i += 1
       resolved = _renumber(ours, theirs) or _sorted_union(ours, theirs)
       if not resolved:
-        return None
+        break
       out += resolved[0]
       mapping.update(resolved[1])
-    texts[path] = '\n'.join(out)
-    results.append((name, mapping))
+    else:
+      texts[path] = '\n'.join(out)
+      results.append((name, mapping))
+      continue
+    left.append(name)
   # The same entry must get the same number in every file, such as a
   # WebFeature in web_feature.mojom and in enums.xml.
   numbers = {}
   for _, mapping in results:
     for old, new in mapping.items():
       if numbers.setdefault(old, new) != new:
-        return None
+        return [], list(files)
   for path, text in texts.items():
     with open(path, 'w') as f:
       f.write(text)
-  return results
+  return results, left
 
 
 # git remembers how a conflict was resolved, by hand or by this script, and
@@ -527,11 +531,10 @@ def pick(cwd, base, cls, project, state):
         print(f'Kept main\'s deletion of {", ".join(dropped)}, which '
               f'"{info["commit"]}" changes: its release fixup ports that.')
         files = [name for name in files if name not in dropped]
-      resolved = resolve_enum_appends(cwd, files)
-      if resolved is None or not (resolved or dropped):
-        raise Failed(f'A CL no longer applies in {cwd}.', conflict=info)
-      if files:
-        git('add', '--', *files, cwd=cwd)
+      resolved, left = resolve_enum_appends(cwd, files)
+      done = [name for name, _ in resolved]
+      if done:
+        git('add', '--', *done, cwd=cwd)
       for name, mapping in resolved:
         record = {'commit': info['commit'], 'file': name,
                   'renumbered': {str(k): v for k, v in mapping.items()}}
@@ -543,6 +546,12 @@ def pick(cwd, base, cls, project, state):
         else:
           print(f'Merged the list entries "{info["commit"]}" adds to {name}, '
                 'sorted.')
+      if left or not (resolved or dropped):
+        # The issue lists only the files left for a person, with the others
+        # resolved and staged already.
+        save_state(state)
+        raise Failed(f'A CL no longer applies in {cwd}.',
+                     conflict={**info, 'files': left or files})
     save_state(state)
     result = run('git', *RERERE, '-c', 'core.editor=true', 'cherry-pick',
                  '--continue', cwd=cwd, check=False, capture=True)
