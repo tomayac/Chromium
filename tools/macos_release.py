@@ -41,6 +41,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 import urllib.request
@@ -433,13 +434,61 @@ def _sorted_union(ours, theirs):
   return sorted(set(lines)), {}
 
 
+_TEST_FILE = re.compile(r'_(?:browser|unit|api)?tests?\.(?:cc|mm|ts|js)$')
+_DIFF3_HUNK = re.compile(r'^<<<<<<< [^\n]*\n(.*?)^\|\|\|\|\|\|\| [^\n]*\n(.*?)'
+                         r'^=======\n(.*?)^>>>>>>> [^\n]*\n', re.M | re.S)
+
+
+def _insertion_union(cwd, name):
+  """Resolves a test file in which `main` and a CL only add code, at the same
+  spots, such as new tests appended to the end of the file.
+
+  The working tree does not show the merge base, so this merges the index
+  stages again with it. When the base of every conflict is empty, it keeps
+  both sides, `main`'s first, with #include lines in sorted order. Returns
+  the file's text, or None.
+  """
+  if not _TEST_FILE.search(name):
+    return None
+  with tempfile.TemporaryDirectory() as tmp:
+    paths = []
+    for stage in (2, 1, 3):
+      shown = git('show', f':{stage}:{name}', cwd=cwd, check=False)
+      if shown.returncode:
+        return None
+      paths.append(os.path.join(tmp, str(stage)))
+      with open(paths[-1], 'w') as f:
+        f.write(shown.stdout)
+    merged = run('git', 'merge-file', '--diff3', '-p', *paths, cwd=cwd,
+                 check=False, capture=True).stdout
+  hunks = list(_DIFF3_HUNK.finditer(merged))
+  if not hunks or any(h.group(2) for h in hunks):
+    return None
+  out, pos = [], 0
+  for h in hunks:
+    lines = (h.group(1) + h.group(3)).splitlines(True)
+    if all(line.startswith('#include ') for line in lines):
+      lines.sort()
+    out += [merged[pos:h.start()], *lines]
+    pos = h.end()
+  out.append(merged[pos:])
+  text = ''.join(out)
+  return None if conflict_text(text) else text
+
+
+def conflict_text(text):
+  return any(line.startswith(('<<<<<<< ', '>>>>>>> '))
+             for line in text.split('\n'))
+
+
 def resolve_enum_appends(cwd, files):
   """Resolves the files in `files` whose every conflict `_renumber()` or
   `_sorted_union()` can resolve, and leaves the others as they are.
 
   Returns ([(file, mapping)], [file left]). A file is left when any of its
   blocks is another kind of conflict, so that a person resolves only those,
-  and every file is left when the same entry would get different numbers.
+  and every file is left when the same entry would get different numbers. A
+  test file left that way is resolved by `_insertion_union()` if it can.
   """
   results, texts, left = [], {}, []
   for name in files:
@@ -474,12 +523,17 @@ def resolve_enum_appends(cwd, files):
       texts[path] = '\n'.join(out)
       results.append((name, mapping))
       continue
+    union = _insertion_union(cwd, name)
+    if union is not None:
+      texts[path] = union
+      results.append((name, None))
+      continue
     left.append(name)
   # The same entry must get the same number in every file, such as a
   # WebFeature in web_feature.mojom and in enums.xml.
   numbers = {}
   for _, mapping in results:
-    for old, new in mapping.items():
+    for old, new in (mapping or {}).items():
       if numbers.setdefault(old, new) != new:
         return [], list(files)
   for path, text in texts.items():
@@ -537,9 +591,14 @@ def pick(cwd, base, cls, project, state):
         git('add', '--', *done, cwd=cwd)
       for name, mapping in resolved:
         record = {'commit': info['commit'], 'file': name,
-                  'renumbered': {str(k): v for k, v in mapping.items()}}
+                  'renumbered': {str(k): v for k, v in (mapping or {}).items()}}
+        if mapping is None:
+          record['kept_both'] = True
         state.setdefault('resolutions', []).append(record)
-        if mapping:
+        if mapping is None:
+          print(f'Kept the code that both main and "{info["commit"]}" add to '
+                f'{name}, main\'s first.')
+        elif mapping:
           print(f'Renumbered the entries "{info["commit"]}" appends to '
                 f'{name}: ' + ', '.join(f'{k} to {v}'
                                         for k, v in mapping.items()))
@@ -722,6 +781,10 @@ def write_resolutions(state):
       lines.append(f'- {record["commit"]}: kept main\'s deletion of ' +
                    ', '.join(f'`{name}`' for name in record['deleted']) +
                    '; the release fixup ports the change')
+      continue
+    if record.get('kept_both'):
+      lines.append(f'- {record["commit"]}, `{record["file"]}`: kept the code '
+                   'both sides added at the same spots, main\'s first')
       continue
     if not record['renumbered']:
       lines.append(f'- {record["commit"]}, `{record["file"]}`: merged the '
