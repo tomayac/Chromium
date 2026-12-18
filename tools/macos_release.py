@@ -392,24 +392,34 @@ def _renumber(ours, theirs):
 
   Keeps `main`'s entries and numbers the CL's after them. Returns the lines
   and {old value: new value}, or None when the conflict is anything else.
+
+  A CL stacked on another one can repeat that one's entries in its hunk, as
+  context it was written against. When an earlier pick has put them on
+  `main`'s side already, they keep the number they have there, and only the
+  CL's own entries are appended.
   """
   head, picked = _entries(ours), _entries(theirs)
   if not head or not picked or head[0] is not picked[0]:
     return None
   head_values = [int(m['value']) for m in head[1]]
   picked_values = [int(m['value']) for m in picked[1]]
+  have = {m['name']: int(m['value']) for m in head[1]}
+  repeated = {int(m['value']): have[m['name']] for m in picked[1]
+              if m['name'] in have}
   in_sequence = lambda values: values == list(
       range(values[0], values[0] + len(values)))
   if not in_sequence(head_values) or not in_sequence(picked_values) or \
       head_values[0] != picked_values[0]:
     return None
   start = head_values[-1] + 1
-  mapping, lines = {}, list(ours)
-  for offset, (line, match) in enumerate(zip(theirs, picked[1])):
-    new = start + offset
-    mapping[int(match['value'])] = new
-    lines.append(line[:match.start('value')] + str(new) +
+  mapping, lines = dict(repeated), list(ours)
+  for line, match in zip(theirs, picked[1]):
+    if match['name'] in have:
+      continue
+    mapping[int(match['value'])] = start
+    lines.append(line[:match.start('value')] + str(start) +
                  line[match.end('value'):])
+    start += 1
   return lines, mapping
 
 
@@ -695,6 +705,15 @@ def duplicate_entries(cwd, base):
       if len(entry_names) > 1 and names & set(entry_names):
         problems.append(f'{name}: {block} has {", ".join(entry_names)} all at '
                         f'{value}')
+    # The same entry twice in an enum, at different numbers.
+    values = {}
+    for (block, value), entry_names in blocks.items():
+      for entry in entry_names:
+        values.setdefault((block, entry), []).append(value)
+    for (block, entry), found in values.items():
+      if len(found) > 1 and entry in names:
+        problems.append(f'{name}: {block} has {entry} at '
+                        f'{", ".join(map(str, sorted(found, key=int)))}')
   return problems
 
 
