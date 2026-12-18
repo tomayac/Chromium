@@ -404,6 +404,20 @@ def write_notes(prev_tag, cur, date, wpt, sha256):
       r'files, pass)',
       f'Tested on macOS against [web-platform-tests/wpt#61811]({WPT_PR}) at '
       f'`{wpt["commit"][:7]}`: {passed}', body, count=1, flags=re.M)
+  # The test files a run left out, said once.
+  body = re.sub(r' This release was not tested against [^\n]*? which test '
+                r'behavior the CLs do not have yet\.', '', body)
+  excluded = wpt.get('excluded') or []
+  if excluded:
+    names = [f'`{path.split("/", 1)[-1]}`' for path in excluded]
+    names = (' and '.join(names) if len(names) < 3 else
+             ', '.join(names[:-1]) + ', and ' + names[-1])
+    body = re.sub(
+        r'(^Tested on macOS against \[web-platform-tests/wpt#61811\][^\n]*?'
+        r'\.)(?= |$)',
+        lambda m: m.group(1) + f' This release was not tested against '
+        f'{names}, which test behavior the CLs do not have yet.',
+        body, count=1, flags=re.M)
   # The tests that need WebDriver commands chromedriver lacks, said once.
   body = re.sub(r' The other \d+ subtests use WebDriver commands for '
                 r'Cross-Origin Storage that chromedriver does not have yet\.',

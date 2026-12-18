@@ -1023,8 +1023,15 @@ def failures(results):
   return bad
 
 
-def web_platform_tests(state):
+def web_platform_tests(state, left_out=()):
   commit = wpt_checkout()
+  left_out = sorted(path.lstrip('/') for path in left_out)
+  for path in left_out:
+    # A test generated from a .any.js file is named .any.html, .any.worker.html,
+    # and so on, which only exist on the server.
+    source = re.sub(r'\.any(?:\.\w+)?\.html$', '.any.js', path)
+    if not os.path.exists(os.path.join(WPT, source)):
+      raise Failed(f'--wpt-exclude {path}: no such file at {commit[:7]}.')
   # These use up a budget or a limit on purpose, which the raised values would
   # never let them reach, so each runs alone with the defaults. The
   # lookup-budget tests spend the alt site's budget the same way the
@@ -1032,8 +1039,9 @@ def web_platform_tests(state):
   exhaustion = sorted({os.path.relpath(p, WPT) for pattern in (
       '*-exhaustion*.html', 'lookup-budget-*.html') for p in glob.glob(
           os.path.join(WPT, 'cross-origin-storage', pattern))})
+  exhaustion = [path for path in exhaustion if path not in left_out]
   results = wpt_run(state['date'], WPT_RAISED, ['cross-origin-storage/'],
-                    excludes=exhaustion)
+                    excludes=exhaustion + left_out)
   # A flaky test gets a second chance, alone.
   retried = []
   failing = [t for t in results if failures([t])]
@@ -1053,10 +1061,12 @@ def web_platform_tests(state):
   blocked = sum(len(_blocked(t)) for t in results)
   state['wpt'] = {'commit': commit, 'files': len(results),
                   'subtests': subtests, 'failed': len(bad),
-                  'blocked': blocked, 'retried': retried}
+                  'blocked': blocked, 'retried': retried,
+                  'excluded': left_out}
   save_state(state)
   print(f'WPT at {commit[:7]}: {len(results)} files, {subtests} subtests, '
         f'{len(bad)} failing.' +
+        (f' Left out: {", ".join(left_out)}.' if left_out else '') +
         (f' Not counted: {blocked} subtests that need a test-driver action '
          'chromedriver lacks.' if blocked else '') +
         (f' Passed on a retry: {", ".join(retried)}.' if retried else ''))
@@ -1067,7 +1077,7 @@ def web_platform_tests(state):
 def test(state, args):
   os.makedirs(RESULTS, exist_ok=True)
   release_tests(state)
-  web_platform_tests(state)
+  web_platform_tests(state, args.wpt_exclude)
 
 
 # notes
@@ -1138,6 +1148,11 @@ def main():
                       help='stop before publishing')
   parser.add_argument('--force', action='store_true',
                       help='release even if a recent release has the same CLs')
+  parser.add_argument('--wpt-exclude', action='append', default=[],
+                      metavar='PATH',
+                      help='leave this web platform test file out of this '
+                      'run, for tests that are ahead of the CLs; the release '
+                      'notes name it')
   args = parser.parse_args()
 
   public_gitconfig()
