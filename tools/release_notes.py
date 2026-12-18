@@ -390,12 +390,31 @@ def write_notes(prev_tag, cur, date, wpt, sha256):
             f'## Changes from {second.group(1)} to {prev_date}\n' +
             body[second.end():])
 
+  blocked = wpt.get('blocked', 0)
+  if blocked:
+    passed = (f'the {wpt["subtests"] - blocked} subtests that chromedriver can '
+              f'drive, of {wpt["subtests"]} in {wpt["files"]} test files, pass')
+  else:
+    passed = (f'all {wpt["files"]} test files and all {wpt["subtests"]} '
+              'subtests pass')
   body = re.sub(
       r'^Tested on macOS against \[web-platform-tests/wpt#61811\]\([^)]*\) '
-      r'at `[0-9a-f]+`: all \d+ test files and all \d+ subtests pass',
+      r'at `[0-9a-f]+`: (?:all \d+ test files and all \d+ subtests pass|'
+      r'the \d+ subtests that chromedriver can drive, of \d+ in \d+ test '
+      r'files, pass)',
       f'Tested on macOS against [web-platform-tests/wpt#61811]({WPT_PR}) at '
-      f'`{wpt["commit"][:7]}`: all {wpt["files"]} test files and all '
-      f'{wpt["subtests"]} subtests pass', body, count=1, flags=re.M)
+      f'`{wpt["commit"][:7]}`: {passed}', body, count=1, flags=re.M)
+  # The tests that need WebDriver commands chromedriver lacks, said once.
+  body = re.sub(r' The other \d+ subtests use WebDriver commands for '
+                r'Cross-Origin Storage that chromedriver does not have yet\.',
+                '', body)
+  if blocked:
+    body = re.sub(
+        r'(^Tested on macOS against \[web-platform-tests/wpt#61811\][^\n]*?'
+        r'\.)(?= |$)',
+        lambda m: m.group(1) + f' The other {blocked} subtests use WebDriver '
+        'commands for Cross-Origin Storage that chromedriver does not have '
+        'yet.', body, count=1, flags=re.M)
 
   old_built = section(body, 'Built from')
   body = body.replace(old_built, built_from(cur, prev_body, sha256) + '\n')

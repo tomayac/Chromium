@@ -987,11 +987,37 @@ def wpt_run(name, flags, paths, excludes=()):
     return json.load(f)['results']
 
 
+# A test that calls a test-driver action this chromedriver lacks, such as
+# the Cross-Origin Storage commands the WPT pull request adds ahead of a CL
+# for chromedriver, fails before it tests anything about the build.
+_MISSING_ACTION = re.compile(r'Action \w+ not implemented|'
+                             r'is not implemented by testdriver-vendor\.js')
+
+
+def _needs_action(subtest):
+  return bool(_MISSING_ACTION.search(subtest.get('message') or ''))
+
+
+def _blocked(test):
+  """The subtests of `test` that a missing test-driver action keeps from
+  running: those failing on it, and once one has, those left unrun."""
+  if not any(_needs_action(s) for s in test['subtests']) and \
+      not _MISSING_ACTION.search(test.get('message') or ''):
+    return []
+  return [s for s in test['subtests']
+          if _needs_action(s) or s['status'] == 'NOTRUN']
+
+
 def failures(results):
+  """The tests that fail, leaving out what a missing test-driver action
+  blocks, but not the other failures of the same test file."""
   bad = []
   for test in results:
-    subtests = [s for s in test['subtests'] if s['status'] != 'PASS']
-    if test['status'] not in ('OK', 'PASS') or subtests:
+    blocked = _blocked(test)
+    subtests = [s for s in test['subtests']
+                if s['status'] != 'PASS' and s not in blocked]
+    status_ok = test['status'] in ('OK', 'PASS') or bool(blocked)
+    if not status_ok or subtests:
       bad.append(f'{test["test"]}: {test["status"]}' + ''.join(
           f'\n  {s["name"]}: {s["status"]}' for s in subtests[:5]))
   return bad
@@ -1024,12 +1050,15 @@ def web_platform_tests(state):
     results += wpt_run(f'{state["date"]}-{name}', 'CrossOriginStorage', [path])
   bad = failures(results)
   subtests = sum(len(t['subtests']) for t in results)
+  blocked = sum(len(_blocked(t)) for t in results)
   state['wpt'] = {'commit': commit, 'files': len(results),
                   'subtests': subtests, 'failed': len(bad),
-                  'retried': retried}
+                  'blocked': blocked, 'retried': retried}
   save_state(state)
   print(f'WPT at {commit[:7]}: {len(results)} files, {subtests} subtests, '
         f'{len(bad)} failing.' +
+        (f' Not counted: {blocked} subtests that need a test-driver action '
+         'chromedriver lacks.' if blocked else '') +
         (f' Passed on a retry: {", ".join(retried)}.' if retried else ''))
   if bad:
     raise Failed('Web platform tests failed:\n' + '\n'.join(bad))
